@@ -7,13 +7,13 @@
 <style>
   .wrap { display: flex; gap: 10px; align-items: stretch; }
   .rows { display: grid; grid-template-columns: auto auto; gap: 3px 6px; align-content: center; }
-  .rows .k { font-size: 12px; color: var(--dim); background: rgba(255,255,255,0.07); border-radius: 3px; padding: 1px 6px; }
+  .rows .k { font-size: 12px; color: var(--dim); background: rgba(255,255,255,0.13); border-radius: 3px; padding: 1px 6px; }
   .rows .v { font-size: 15px; font-weight: 600; text-align: right; min-width: 30px; }
   /* Car seen from above, front at the top. */
-  .car { position: relative; width: 64px; border: 2px solid rgba(255,255,255,0.25); border-radius: 14px 14px 8px 8px;
+  .car { position: relative; width: 64px; border: 2px solid rgba(255,255,255,0.4); border-radius: 14px 14px 8px 8px;
          display: grid; place-items: center; }
   .car .overall { font-size: 15px; font-weight: 700; }
-  .wheel { position: absolute; width: 12px; height: 22px; border-radius: 3px; background: #3a4048; }
+  .wheel { position: absolute; width: 12px; height: 22px; border-radius: 3px; background: #4a515b; }
   .wheel.fl { left: 5px; top: 8px; } .wheel.fr { right: 5px; top: 8px; }
   .wheel.rl { left: 5px; bottom: 8px; } .wheel.rr { right: 5px; bottom: 8px; }
   .wheel.ok { background: var(--ok); } .wheel.warn { background: var(--warn); } .wheel.bad { background: var(--bad); }
@@ -42,7 +42,9 @@
 <script>
 // Integrity 1 = undamaged. -1 = unknown (the game's REST API isn't answering).
 const level = (v) => v < 0 ? "" : v >= 0.95 ? "ok" : v >= 0.6 ? "warn" : "bad";
-const num = (v) => v < 0 ? "–" : Math.floor(v * 100 + 1e-9);
+// Round to nearest (one light dent = 15/16 = 93.75 -> 94), but only show 100
+// when there is no damage at all, so a small hit never reads as 100.
+const num = (v) => v < 0 ? "–" : v >= 1 - 1e-9 ? 100 : Math.min(Math.round(v * 100), 99);
 
 overlay((s) => {
   const d = s.damage;

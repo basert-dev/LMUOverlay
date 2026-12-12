@@ -1,7 +1,10 @@
 :root {
-  --bg: rgba(12, 14, 18, 0.82);
-  --fg: #e8ebef;
-  --dim: #8a929c;
+  /* Near-opaque so busy cockpits and dashboards don't show through.
+     Lower the last number for more see-through panels. */
+  --bg: rgba(10, 12, 16, 0.94);
+  --border: rgba(255, 255, 255, 0.14);
+  --fg: #f2f4f7;
+  --dim: #a9b1bb;
   --ok: #4cd07d;
   --warn: #f5b942;
   --bad: #ff5a52;
@@ -10,6 +13,9 @@
   font-family: "Segoe UI", system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
 }
+
+/* A dark halo keeps text readable even where the panel is see-through. */
+body { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9), 0 0 1px rgba(0, 0, 0, 0.9); }
 
 html, body {
   margin: 0;
@@ -21,6 +27,8 @@ html, body {
 
 .panel {
   background: var(--bg);
+  border: 1px solid var(--border);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
   border-radius: var(--radius);
   padding: 8px 10px;
   margin: 4px;

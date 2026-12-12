@@ -2,6 +2,10 @@
 //   overlay(state => { ...update the DOM... })
 // The callback receives the engine state (see internal/engine/engine.go, State)
 // whenever it changes. The page reloads itself when any overlay file changes.
+//
+// Layout edit mode (tray menu > Edit layout): the window becomes draggable,
+// with a resize handle in the bottom-right corner. The window name comes from
+// the ?win= query parameter the app adds to each overlay window's URL.
 function overlay(render) {
   const connect = () => {
     const es = new EventSource("/events");
@@ -11,6 +15,9 @@ function overlay(render) {
       try { render(s); } catch (err) { console.error(err); }
     });
     es.addEventListener("reload", () => location.reload());
+    es.addEventListener("edit", (e) => {
+      document.body.classList.toggle("editing", JSON.parse(e.data).on);
+    });
     es.onerror = () => {
       document.body.classList.add("offline");
       es.close();
@@ -18,6 +25,55 @@ function overlay(render) {
     };
   };
   connect();
+  setupLayoutEditing();
+}
+
+function setupLayoutEditing() {
+  const win = new URLSearchParams(location.search).get("win");
+  if (!win) return; // opened in a normal browser
+
+  const handle = document.createElement("div");
+  handle.className = "resize-handle";
+  const label = document.createElement("div");
+  label.className = "edit-label";
+  label.textContent = win + " · drag to move";
+  document.addEventListener("DOMContentLoaded", () => document.body.append(label, handle));
+  if (document.body) document.body.append(label, handle);
+
+  // Pending deltas are sent at most once per animation frame; one request in flight at a time.
+  let pending = { dx: 0, dy: 0 }, mode = null, busy = false, lastX = 0, lastY = 0;
+  const flush = async () => {
+    if (busy || !mode) return;
+    const dx = Math.trunc(pending.dx), dy = Math.trunc(pending.dy);
+    if (!dx && !dy) return;
+    pending.dx -= dx; pending.dy -= dy;
+    busy = true;
+    const [a, b] = mode === "move" ? ["dx", "dy"] : ["dw", "dh"];
+    try {
+      await fetch(`/api/window/${mode}?name=${encodeURIComponent(win)}&${a}=${dx}&${b}=${dy}`, { method: "POST" });
+    } catch {}
+    busy = false;
+    requestAnimationFrame(flush);
+  };
+
+  document.addEventListener("pointerdown", (e) => {
+    if (!document.body.classList.contains("editing") || e.button !== 0) return;
+    mode = e.target === handle ? "resize" : "move";
+    lastX = e.screenX; lastY = e.screenY;
+    document.documentElement.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  document.addEventListener("pointermove", (e) => {
+    if (!mode) return;
+    // screenX/Y stay correct while the window moves underneath the pointer.
+    pending.dx += e.screenX - lastX;
+    pending.dy += e.screenY - lastY;
+    lastX = e.screenX; lastY = e.screenY;
+    requestAnimationFrame(flush);
+  });
+  const end = () => { flush(); mode = null; };
+  document.addEventListener("pointerup", end);
+  document.addEventListener("pointercancel", end);
 }
 
 // Formatting helpers.

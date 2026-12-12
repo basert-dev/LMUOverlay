@@ -42,3 +42,28 @@ html, body {
 
 body.offline .panel { opacity: 0.35; }
 body.offline .title::after { content: "no data"; color: var(--warn); }
+
+/* Layout edit mode: the whole window is a visible, draggable area. */
+.resize-handle, .edit-label { display: none; }
+body.editing {
+  height: 100vh;
+  box-sizing: border-box;
+  background: rgba(90, 176, 255, 0.18);
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+  cursor: move;
+}
+body.editing .edit-label {
+  display: block;
+  position: fixed; left: 6px; bottom: 4px;
+  font-size: 11px; color: var(--accent);
+  pointer-events: none;
+}
+body.editing .resize-handle {
+  display: block;
+  position: fixed; right: 0; bottom: 0;
+  width: 18px; height: 18px;
+  background: var(--accent);
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+  cursor: nwse-resize;
+}

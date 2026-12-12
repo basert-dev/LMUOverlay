@@ -5,6 +5,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -24,7 +25,46 @@ type Server struct {
 	rate       time.Duration
 
 	mu      sync.Mutex
-	reloads map[chan struct{}]struct{}
+	subs    map[chan string]struct{} // per-SSE-client channel for "reload" / "edit" events
+	editing bool
+	windows WindowControl
+}
+
+// WindowControl moves and resizes overlay windows by name. Deltas are in
+// logical (DPI-scaled) pixels, the same unit as CSS pixels.
+type WindowControl interface {
+	Move(name string, dx, dy int)
+	Resize(name string, dw, dh int)
+}
+
+// SetWindowControl lets overlays drag their own windows in edit mode.
+func (s *Server) SetWindowControl(wc WindowControl) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.windows = wc
+}
+
+// SetEditing switches overlays into (or out of) layout edit mode.
+func (s *Server) SetEditing(on bool) {
+	s.mu.Lock()
+	s.editing = on
+	s.mu.Unlock()
+	s.broadcast(editEvent(on))
+}
+
+func editEvent(on bool) string {
+	return fmt.Sprintf("event: edit\ndata: {\"on\":%t}\n\n", on)
+}
+
+func (s *Server) broadcast(msg string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for ch := range s.subs {
+		select {
+		case ch <- msg:
+		default:
+		}
+	}
 }
 
 // New creates a server for overlays in overlayDir, pushing state at hz.
@@ -36,16 +76,18 @@ func New(eng *engine.Engine, overlayDir string, hz int) *Server {
 		eng:        eng,
 		overlayDir: overlayDir,
 		rate:       time.Second / time.Duration(hz),
-		reloads:    map[chan struct{}]struct{}{},
+		subs:       map[chan string]struct{}{},
 	}
 }
 
 // Handler returns the HTTP routes.
 //
 //	/overlays/...      overlay files (from disk)
-//	/events            SSE: "state" events (JSON) and "reload" when files change
+//	/events            SSE: "state" (JSON), "reload" when files change, "edit" {on} for layout mode
 //	/api/state         current state as JSON
 //	/api/planned-lap   POST ?lap=N (0 = latest possible) or ?delta=+1/-1
+//	/api/window/move   POST ?name=&dx=&dy=   (edit mode only)
+//	/api/window/resize POST ?name=&dw=&dh=   (edit mode only)
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/overlays/", http.StripPrefix("/overlays/", noCache(http.FileServer(http.Dir(s.overlayDir)))))
@@ -54,6 +96,8 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, s.eng.State())
 	})
 	mux.HandleFunc("POST /api/planned-lap", s.plannedLap)
+	mux.HandleFunc("POST /api/window/move", s.windowOp(func(wc WindowControl, name string, a, b int) { wc.Move(name, a, b) }, "dx", "dy"))
+	mux.HandleFunc("POST /api/window/resize", s.windowOp(func(wc WindowControl, name string, a, b int) { wc.Resize(name, a, b) }, "dw", "dh"))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
@@ -74,15 +118,18 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 
-	reload := make(chan struct{}, 1)
+	sub := make(chan string, 4)
 	s.mu.Lock()
-	s.reloads[reload] = struct{}{}
+	s.subs[sub] = struct{}{}
+	editing := s.editing
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
-		delete(s.reloads, reload)
+		delete(s.subs, sub)
 		s.mu.Unlock()
 	}()
+	w.Write([]byte(editEvent(editing))) // current layout mode for new clients
+	flusher.Flush()
 
 	tick := time.NewTicker(s.rate)
 	defer tick.Stop()
@@ -91,8 +138,8 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
-		case <-reload:
-			w.Write([]byte("event: reload\ndata: {}\n\n"))
+		case msg := <-sub:
+			w.Write([]byte(msg))
 			flusher.Flush()
 		case <-tick.C:
 			b, err := json.Marshal(s.eng.State())
@@ -165,16 +212,31 @@ func (s *Server) WatchOverlays(stop <-chan struct{}) {
 			if cur := sig(); cur != last {
 				last = cur
 				slog.Info("overlay files changed, reloading overlays")
-				s.mu.Lock()
-				for ch := range s.reloads {
-					select {
-					case ch <- struct{}{}:
-					default:
-					}
-				}
-				s.mu.Unlock()
+				s.broadcast("event: reload\ndata: {}\n\n")
 			}
 		}
+	}
+}
+
+// windowOp handles /api/window/* requests: two integer query params, edit mode only.
+func (s *Server) windowOp(op func(WindowControl, string, int, int), pa, pb string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		wc, editing := s.windows, s.editing
+		s.mu.Unlock()
+		if wc == nil || !editing {
+			http.Error(w, "not in edit mode", http.StatusConflict)
+			return
+		}
+		q := r.URL.Query()
+		a, errA := strconv.Atoi(q.Get(pa))
+		b, errB := strconv.Atoi(q.Get(pb))
+		if q.Get("name") == "" || errA != nil || errB != nil {
+			http.Error(w, "need name, "+pa+", "+pb, http.StatusBadRequest)
+			return
+		}
+		op(wc, q.Get("name"), a, b)
+		w.WriteHeader(http.StatusNoContent)
 	}
 }
 

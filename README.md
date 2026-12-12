@@ -20,7 +20,7 @@ go build -o bin/lmudump.exe ./cmd/lmudump
 
 Run it from the project folder, or set `overlayDir` in `config.json`. That file is created with defaults on first start.
 
-**Tray menu → Edit layout** shows window frames so you can move and resize the overlays. Unticking it saves their positions to `config.json`.
+**Tray menu → Edit layout** turns the overlays blue: drag one to move it, drag the triangle in its bottom-right corner to resize it. Unticking Edit layout saves the positions to `config.json`.
 
 ## Overlays
 

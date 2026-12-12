@@ -74,7 +74,7 @@ type PlayerTelemetry struct {
 type Wheel struct {
 	Flat     bool    `json:"flat"`
 	Detached bool    `json:"detached"`
-	Wear     float64 `json:"wear"`
+	Wear     float64 `json:"wear"` // tread left: 1.0 on fresh tyres (despite the header calling it wear)
 }
 
 // NewSnapshot builds a Snapshot from a copied shared memory frame.

@@ -38,7 +38,9 @@ overlay((s) => {
   });
   const names = ["FL", "FR", "RL", "RR"];
   $("#wheels").innerHTML = d.wheels.map((w, i) => {
-    const st = w.detached ? `<span class="bad">detached</span>` : w.flat ? `<span class="bad">flat</span>` : `wear ${fmt.pct(w.wear)}`;
+    // mWear is 1.0 on fresh tyres, so it's the tread that's left.
+    const cls = w.wear < 0.25 ? "bad" : w.wear < 0.5 ? "warn" : "";
+    const st = w.detached ? `<span class="bad">detached</span>` : w.flat ? `<span class="bad">flat</span>` : `<span class="${cls}">${fmt.pct(w.wear)} left</span>`;
     return `<div>${names[i]} ${st}</div>`;
   }).join("");
   const parts = [];

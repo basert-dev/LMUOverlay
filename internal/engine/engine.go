@@ -63,7 +63,7 @@ type CarInfo struct {
 type ResourceInfo struct {
 	Current  float64 `json:"current"`
 	Capacity float64 `json:"capacity"`
-	PerLap   float64 `json:"perLap"` // measured average, without margin
+	PerLap   float64 `json:"perLap"` // average use per lap, without margin (see Source)
 	// LastLap is the use on the last completed lap, 0 when it can't be
 	// measured (a refuel, or the first lap seen). LastCounted says whether
 	// it went into the average (a pit lap doesn't).
@@ -71,6 +71,14 @@ type ResourceInfo struct {
 	LastCounted bool          `json:"lastCounted"`
 	Samples     int           `json:"samples"`
 	Plan        strategy.Plan `json:"plan"`
+	// Source says where PerLap comes from: "laps" (your clean laps),
+	// "lap" (projected from the lap you are on), "game" (the game's estimate
+	// from its pit menu), or "" (nothing yet). Only "laps" is measured.
+	Source string `json:"source"`
+	// PitMenuStop is the game's own stop time for what is set in the pit
+	// menu right now (refuel, tyres, repairs, driver; without the pit lane),
+	// in seconds. 0 when unknown, or while in the pits.
+	PitMenuStop float64 `json:"pitMenuStop"`
 	// RefuelRate is the service rate the plan used (units per second).
 	RefuelRate float64 `json:"refuelRate"`
 
@@ -101,28 +109,25 @@ type DamageInfo struct {
 	// SuspDamage is the suspension damage per corner (FL FR RL RR), 0 = none
 	// .. 1 = destroyed; -1 while the REST API has no recent answer.
 	SuspDamage [4]float64 `json:"suspDamage"`
-	// MenuStop is the game's own stop time for what is set in the pit menu
-	// right now (refuel, tyres, repairs; without the pit lane), in seconds.
-	// 0 when unknown, or while in the pits.
-	MenuStop float64 `json:"menuStop"`
 }
 
 // Engine is safe for concurrent use.
 type Engine struct {
-	mu          sync.Mutex
-	settings    Settings
-	trackers    map[int32]*lapTracker
-	session     sessionKey
-	lastET      float64
-	hasVE       bool          // the player's car uses virtual energy (seen in this session)
-	lastSnap    *lmu.Snapshot // latest frame, for Debug
-	wear        lmu.Wearables
-	wearAt      time.Time
-	fillFuel    float64                       // pit crew refuel rates from the REST API (last known),
-	fillVE      float64                       // liters/s and VE/s; 0 until seen
-	refuelFixed float64                       // seconds every refuel adds (nozzle in + out)
-	inFront     func(gameWindow uintptr) bool // nil: always in front
-	state       State
+	mu             sync.Mutex
+	settings       Settings
+	trackers       map[int32]*lapTracker
+	session        sessionKey
+	lastET         float64
+	hasVE          bool          // the player's car uses virtual energy (seen in this session)
+	lastSnap       *lmu.Snapshot // latest frame, for Debug
+	wear           lmu.Wearables
+	wearAt         time.Time
+	fillFuel       float64                       // pit crew refuel rates from the REST API (last known),
+	fillVE         float64                       // liters/s and VE/s; 0 until seen
+	refuelFixed    float64                       // seconds every refuel adds (nozzle in + out)
+	estVE, estFuel float64                       // the game\'s per-lap estimates (last known)
+	inFront        func(gameWindow uintptr) bool // nil: always in front
+	state          State
 }
 
 type sessionKey struct {
@@ -176,6 +181,30 @@ func (e *Engine) SetWearables(w lmu.Wearables) {
 	if w.FuelFillRate > 0 { // a real pit block: take its fixed time, even 0
 		e.refuelFixed = w.RefuelFixed
 	}
+	if w.EstVEPerLap > 0 {
+		e.estVE = w.EstVEPerLap
+	}
+	if w.EstFuelPerLap > 0 {
+		e.estFuel = w.EstFuelPerLap
+	}
+}
+
+// estimate is a per-lap use to plan with until there are measured laps.
+type estimate struct {
+	perLap float64
+	source string // "lap" or "game"
+}
+
+// startEstimate picks the estimate before the first clean lap: the current
+// lap projected to a whole lap, else the game's own estimate.
+func startEstimate(t *lapTracker, frac, cur, start, game float64) estimate {
+	if v, ok := t.projectedUse(frac, cur, start); ok {
+		return estimate{v, "lap"}
+	}
+	if game > 0 {
+		return estimate{game, "game"}
+	}
+	return estimate{}
 }
 
 // defaultVEFillRate is LMU's virtual energy refuel rate: 0.4 s per 1 %.
@@ -290,14 +319,31 @@ func (e *Engine) Process(s *lmu.Snapshot) {
 			e.hasVE = true
 		}
 		fuelRate, veRate := e.refuelRates()
+		var menuStop float64
+		if wear != nil {
+			menuStop = max(wear.MenuStopTime, 0)
+		}
 		if e.hasVE {
 			// VE cars: virtual energy (a 0..1 fraction) is the limit and the
 			// pit menu sets it; fuel follows through the fuel ratio.
-			st.Energy = e.resource(race, &t.ve, p.VirtualEnergy, 1, int(me.TotalLaps), veRate)
+			est := startEstimate(t, st.Me.LapFrac, p.VirtualEnergy, t.startVE, e.estVE)
+			st.Energy = e.resource(race, &t.ve, p.VirtualEnergy, 1, int(me.TotalLaps), veRate, est)
 			st.Energy.FuelRatio = fuelRatio(&t.fuel, &t.ve, e.settings.SigmaK)
+			if st.Energy.FuelRatio == 0 {
+				// Before the first clean lap: from the lap you are on, with the
+				// same 5 % margin on fuel as the plan assumes.
+				f, okF := t.projectedUse(st.Me.LapFrac, p.Fuel, t.startFuel)
+				v, okV := t.projectedUse(st.Me.LapFrac, p.VirtualEnergy, t.startVE)
+				if okF && okV {
+					st.Energy.FuelRatio = ratioUp(f*(1+0.05*e.settings.SigmaK), v)
+				}
+			}
+			st.Energy.PitMenuStop = menuStop
 			st.Energy.LastLap, st.Energy.LastCounted = t.lastUse(func(l LapRecord) float64 { return l.VE })
 		} else {
-			st.Fuel = e.resource(race, &t.fuel, p.Fuel, p.FuelCapacity, int(me.TotalLaps), fuelRate)
+			est := startEstimate(t, st.Me.LapFrac, p.Fuel, t.startFuel, e.estFuel)
+			st.Fuel = e.resource(race, &t.fuel, p.Fuel, p.FuelCapacity, int(me.TotalLaps), fuelRate, est)
+			st.Fuel.PitMenuStop = menuStop
 			st.Fuel.LastLap, st.Fuel.LastCounted = t.lastUse(func(l LapRecord) float64 { return l.Fuel })
 		}
 	}
@@ -342,11 +388,17 @@ func (e *Engine) race(st *State, me, leader *lmu.Vehicle, maxLaps int) strategy.
 
 // resource runs the plan for one resource. refuelRate is the pit crew's rate
 // in this resource's units per second (0 leaves out service time).
-func (e *Engine) resource(r strategy.Race, st *stats, cur, capacity float64, laps int, refuelRate float64) *ResourceInfo {
+// Without measured laps it plans with est, assuming a 5 % spread.
+func (e *Engine) resource(r strategy.Race, st *stats, cur, capacity float64, laps int, refuelRate float64, est estimate) *ResourceInfo {
 	mean, sigma, ok := st.meanSigma(0.03)
-	info := &ResourceInfo{Current: cur, Capacity: capacity, PerLap: mean, Samples: len(st.vals), RefuelRate: refuelRate}
+	info := &ResourceInfo{Current: cur, Capacity: capacity, PerLap: mean, Samples: len(st.vals), RefuelRate: refuelRate, Source: "laps"}
 	if !ok {
-		return info
+		if est.perLap <= 0 {
+			info.Source = ""
+			return info
+		}
+		mean, sigma = est.perLap, est.perLap*0.05
+		info.PerLap, info.Source = mean, est.source
 	}
 	info.Plan = strategy.Compute(r, strategy.Resource{
 		Current: cur, Capacity: capacity, PerLap: mean, PerLapSigma: sigma,
@@ -368,11 +420,19 @@ func (e *Engine) resource(r strategy.Race, st *stats, cur, capacity float64, lap
 func fuelRatio(fuel, ve *stats, sigmaK float64) float64 {
 	fm, fs, okF := fuel.meanSigma(0.03)
 	vm, _, okV := ve.meanSigma(0.03)
-	if !okF || !okV || vm <= 0 {
+	if !okF || !okV {
 		return 0
 	}
-	r := (fm + sigmaK*fs) / vm / 100
-	return math.Ceil(r*100-1e-9) / 100
+	return ratioUp(fm+sigmaK*fs, vm)
+}
+
+// ratioUp is liters of fuel per 100 % VE for this use per lap, rounded up
+// to the pit menu's 0.01 steps (0 if VE use is unknown).
+func ratioUp(fuelPerLap, vePerLap float64) float64 {
+	if vePerLap <= 0 || fuelPerLap <= 0 {
+		return 0
+	}
+	return math.Ceil(fuelPerLap/vePerLap/100*100-1e-9) / 100
 }
 
 func clamp01(v float64) float64 {
@@ -399,7 +459,6 @@ func (d *DamageInfo) setIntegrity(wear *lmu.Wearables) {
 	}
 
 	d.Aero, d.Susp = -1, -1
-	d.MenuStop = 0
 	for i := range d.Corners {
 		d.Corners[i], d.SuspDamage[i] = -1, -1
 	}
@@ -411,7 +470,6 @@ func (d *DamageInfo) setIntegrity(wear *lmu.Wearables) {
 			d.Corners[i] = 1 - d.SuspDamage[i]
 			d.Susp = min(d.Susp, d.Corners[i])
 		}
-		d.MenuStop = max(wear.MenuStopTime, 0)
 	}
 	// A flat or missing wheel makes that corner red even without suspension data.
 	for i, w := range d.Wheels {

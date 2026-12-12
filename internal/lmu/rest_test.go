@@ -3,6 +3,7 @@ package lmu
 import (
 	"encoding/json"
 	"math"
+	"strconv"
 	"testing"
 )
 
@@ -30,5 +31,37 @@ func TestParseWearables(t *testing.T) {
 	}
 	if _, ok := parseWearables(repairAndRefuel{}); ok {
 		t.Error("empty response should not parse")
+	}
+}
+
+func TestPerLapFromMenu(t *testing.T) {
+	var texts []string
+	// The game's VE menu for a car using 3.76 % per lap: whole laps per amount.
+	for p := 0; p <= 100; p++ {
+		texts = append(texts, strconv.Itoa(p)+"% "+strconv.Itoa(int(float64(p)/3.76))+" laps")
+	}
+	if got := perLapFromMenu(texts); math.Abs(got-3.76) > 0.05 {
+		t.Errorf("per lap = %v, want ~3.76", got)
+	}
+	if got := perLapFromMenu([]string{"N/A"}); got != 0 {
+		t.Errorf("no estimate: %v", got)
+	}
+	if got := perLapFromMenu([]string{"45.0L 12 laps", "46.0L 12 laps", "47.0L 13 laps"}); got < 46.0/13 || got > 46.0/12 {
+		t.Errorf("fuel liters: %v", got)
+	}
+}
+
+// From a live LMU session (GT3): the VE menu lists 100 entries.
+func TestParseWearables_MenuEstimate(t *testing.T) {
+	var r repairAndRefuel
+	js := `{"wearables":{"suspension":[0,0,0,0]},"pitMenu":{"pitMenu":[
+{"name":"VIRTUAL ENERGY:","settings":[{"text":"22% 5 laps"},{"text":"23% 6 laps"},{"text":"99% 25 laps"},{"text":"100% 26 laps"}]},
+{"name":"FUEL RATIO:","settings":[{"text":"0.01"}]}]}}`
+	if err := json.Unmarshal([]byte(js), &r); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := parseWearables(r)
+	if w.EstVEPerLap < 0.0370 || w.EstVEPerLap > 0.0384 || w.EstFuelPerLap != 0 {
+		t.Errorf("estimates: ve %v fuel %v", w.EstVEPerLap, w.EstFuelPerLap)
 	}
 }

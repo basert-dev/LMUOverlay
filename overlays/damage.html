@@ -22,7 +22,6 @@
   .susp.fl { left: 20px; top: 11px; } .susp.fr { right: 20px; top: 11px; }
   .susp.rl { left: 20px; bottom: 11px; } .susp.rr { right: 20px; bottom: 11px; }
   .info { margin-top: 6px; font-size: 12px; }
-  .info .stop { color: var(--fg); font-weight: 600; }
 </style>
 </head>
 <body>
@@ -71,13 +70,10 @@ function SuspDamage(corner, v) {
   return html`<span class="susp ${corner} ${damageStatus(1 - v)}">${pct}%</span>`;
 }
 
-// The game's stop time for the pit menu as set now (cycle DAMAGE in the
-// game to compare), then flat or lost wheels, parts off, overheating,
-// recent impact.
+// Flat or lost wheels, parts off, overheating, recent impact.
 function Warnings(d) {
   const corners = ["FL", "FR", "RL", "RR"];
   const items = [
-    d.menuStop > 0 && html`<span>pit menu <span class="stop">${fmt.secs(d.menuStop)}</span></span>`,
     ...d.wheels.map((w, i) =>
       w.detached ? html`<span class="bad">${corners[i]} wheel off</span>`
       : w.flat ? html`<span class="bad">${corners[i]} flat</span>`

@@ -105,8 +105,8 @@ func TestEngine_VECar_FuelRatio(t *testing.T) {
 	// The game's pit menu stop time and suspension damage per corner.
 	e.SetWearables(lmu.Wearables{MenuStopTime: 87.8, Suspension: [4]float64{0, 0.45, 0, 0.35}})
 	e.Process(e.lastSnap)
-	if d := e.State().Damage; d.MenuStop != 87.8 || d.SuspDamage != [4]float64{0, 0.45, 0, 0.35} {
-		t.Errorf("menu stop %v, susp damage %v", d.MenuStop, d.SuspDamage)
+	if st := e.State(); st.Energy.PitMenuStop != 87.8 || st.Damage.SuspDamage != [4]float64{0, 0.45, 0, 0.35} {
+		t.Errorf("pit menu stop %v, susp damage %v", st.Energy.PitMenuStop, st.Damage.SuspDamage)
 	}
 	// 2.0 / 0.03 / 100 = 0.6667 -> rounded up to 0.67 (constant use: sigma 0).
 	if st.Energy.FuelRatio != 0.67 {
@@ -196,5 +196,47 @@ func TestState_Driving(t *testing.T) {
 	e.Process(snap)
 	if st := e.State(); !st.Driving || st.Show {
 		t.Errorf("game in background: driving %v show %v", st.Driving, st.Show)
+	}
+}
+
+// Before the first clean lap the plan starts from the game's estimate, then
+// the lap you are on, then your own laps.
+func TestEngine_StartEstimates(t *testing.T) {
+	e := New(DefaultSettings())
+	e.SetWearables(lmu.Wearables{EstVEPerLap: 0.038})
+	const lapLen = 5000.0
+	at := func(pos float64) *ResourceInfo {
+		e.Process(&lmu.Snapshot{
+			Track: "Test", Session: 10, CurrentET: pos * 100, EndET: 3600, MaxLaps: math.MaxInt32,
+			LapLength: lapLen, GamePhase: 5, PlayerIdx: 0, LeaderIdx: 0,
+			Vehicles: []lmu.Vehicle{{ID: 1, Place: 1, TotalLaps: int16(pos), LapDist: math.Mod(pos, 1) * lapLen, IsPlayer: true}},
+			// 2.0 L and 3 % VE per lap.
+			Player: &lmu.PlayerTelemetry{Fuel: 70 - pos*2, FuelCapacity: 117, VirtualEnergy: 0.95 - pos*0.03},
+		})
+		return e.State().Energy
+	}
+	// Joined at 10 % of the lap: only the game's estimate so far.
+	at(0.1)
+	if r := at(0.2); r.Source != "game" || r.PerLap != 0.038 || r.Plan.PerLapUsed == 0 {
+		t.Errorf("start: source %q per lap %v plan %+v", r.Source, r.PerLap, r.Plan.PerLapUsed)
+	}
+	// 40 % of the lap seen: projected from it (3 %), with a fuel ratio.
+	if r := at(0.5); r.Source != "lap" || math.Abs(r.PerLap-0.03) > 1e-6 || r.FuelRatio == 0 {
+		t.Errorf("projected: source %q per lap %v ratio %v", r.Source, r.PerLap, r.FuelRatio)
+	}
+	// After the line: the partial first lap doesn't count, a quarter into the next projects again.
+	var r *ResourceInfo
+	for pos := 0.55; pos <= 1.3; pos += 0.05 {
+		r = at(pos)
+	}
+	if r.Source != "lap" || r.Samples != 0 {
+		t.Errorf("second lap: source %q samples %d", r.Source, r.Samples)
+	}
+	// One clean lap done: measured, the game's estimate is ignored.
+	for pos := 1.35; pos <= 2.05; pos += 0.05 {
+		r = at(pos)
+	}
+	if r.Source != "laps" || r.Samples != 1 || math.Abs(r.PerLap-0.03) > 1e-6 {
+		t.Errorf("measured: source %q samples %d per lap %v", r.Source, r.Samples, r.PerLap)
 	}
 }

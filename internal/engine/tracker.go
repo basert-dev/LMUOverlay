@@ -47,6 +47,7 @@ type lapTracker struct {
 	why        string // first reason the current lap became dirty
 	startFuel  float64
 	startVE    float64
+	startFrac  float64 // lap fraction where watching this lap began (0 at the line)
 
 	pace stats
 	fuel stats
@@ -138,6 +139,10 @@ func (t *lapTracker) update(v *lmu.Vehicle, s *lmu.Snapshot, p *lmu.PlayerTeleme
 		}
 	}
 	firstSeen := t.lastLaps < 0 // we joined mid-lap: the next lap is partial
+	t.startFrac = 0
+	if firstSeen && s.LapLength > 0 {
+		t.startFrac = clamp01(v.LapDist / s.LapLength)
+	}
 	t.lastLaps = v.TotalLaps
 	t.lapStartET = s.CurrentET
 	t.dirty, t.why = false, ""
@@ -149,6 +154,25 @@ func (t *lapTracker) update(v *lmu.Vehicle, s *lmu.Snapshot, p *lmu.PlayerTeleme
 	if p != nil {
 		t.startFuel, t.startVE = p.Fuel, p.VirtualEnergy
 	}
+}
+
+// minProjected is how much of a lap must be seen before projecting its use.
+const minProjected = 0.25
+
+// projectedUse projects the current lap's use (fuel or VE: cur is the level
+// now, start the level when watching the lap began) to a whole lap, once at
+// least a quarter of it was seen. Not on laps through the pits or with a
+// refuel; a lap only partly seen (joined mid-lap) is fine.
+func (t *lapTracker) projectedUse(frac, cur, start float64) (float64, bool) {
+	if t.dirty && t.why != "first lap" {
+		return 0, false
+	}
+	seen := frac - t.startFrac
+	used := start - cur
+	if seen < minProjected || used <= 0 {
+		return 0, false
+	}
+	return used / seen, true
 }
 
 func (t *lapTracker) markDirty(why string) {

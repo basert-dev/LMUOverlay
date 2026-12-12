@@ -3,7 +3,11 @@ package lmu
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -24,6 +28,11 @@ type Wearables struct {
 	// MenuStopTime is the game's own service-time estimate for what is set
 	// in the pit menu right now (without the pit lane).
 	MenuStopTime float64 `json:"menuStopTime,omitempty"`
+
+	// The game's own estimate of use per lap, worked out from the pit
+	// menu's "23% 6 laps" entries; 0 when the menu doesn't say.
+	EstVEPerLap   float64 `json:"estVEPerLap,omitempty"`   // virtual energy (0..1)
+	EstFuelPerLap float64 `json:"estFuelPerLap,omitempty"` // liters
 }
 
 type repairAndRefuel struct {
@@ -42,6 +51,14 @@ type repairAndRefuel struct {
 			FuelRemove            float64 `json:"FuelRemove"`
 		} `json:"times"`
 	} `json:"pitStopTimes"`
+	PitMenu struct {
+		PitMenu []struct {
+			Name     string `json:"name"`
+			Settings []struct {
+				Text string `json:"text"`
+			} `json:"settings"`
+		} `json:"pitMenu"`
+	} `json:"pitMenu"`
 	PitStopLength struct {
 		TimeInSeconds float64 `json:"timeInSeconds"`
 	} `json:"pitStopLength"`
@@ -96,7 +113,53 @@ func parseWearables(r repairAndRefuel) (Wearables, bool) {
 	if len(r.Wearables.Suspension) < 4 {
 		return w, false
 	}
+	for _, m := range r.PitMenu.PitMenu {
+		texts := make([]string, len(m.Settings))
+		for i, st := range m.Settings {
+			texts[i] = st.Text
+		}
+		switch {
+		case m.Name == "VIRTUAL ENERGY:":
+			w.EstVEPerLap = perLapFromMenu(texts) / 100 // menu is in %
+		case strings.Contains(m.Name, "FUEL") && !strings.Contains(m.Name, "RATIO"):
+			w.EstFuelPerLap = perLapFromMenu(texts)
+		}
+	}
 	copy(w.Suspension[:], r.Wearables.Suspension)
 	copy(w.Tires[:], r.Wearables.Tires)
 	return w, true
+}
+
+// menuLaps matches pit menu entries like "23% 6 laps" or "45.0L 12 laps".
+var menuLaps = regexp.MustCompile(`^\s*([0-9]+(?:\.[0-9]+)?)\s*(?:%|L)\D*?([0-9]+)\s*laps?\b`)
+
+// perLapFromMenu works out the use per lap the game assumes from its pit
+// menu entries: each amount lasts that many whole laps, so "22% 5 laps" and
+// "23% 6 laps" put the use per lap between 22/6 and 23/6. It returns the
+// middle of the range all entries allow (in the menu's unit), or 0.
+func perLapFromMenu(texts []string) float64 {
+	lo, hi := 0.0, math.Inf(1)
+	for _, t := range texts {
+		m := menuLaps.FindStringSubmatch(t)
+		if m == nil {
+			continue
+		}
+		amount, err1 := strconv.ParseFloat(m[1], 64)
+		laps, err2 := strconv.Atoi(m[2])
+		if err1 != nil || err2 != nil || amount <= 0 {
+			continue
+		}
+		// laps <= amount/x < laps+1
+		lo = max(lo, amount/float64(laps+1))
+		if laps > 0 {
+			hi = min(hi, amount/float64(laps))
+		}
+	}
+	switch {
+	case math.IsInf(hi, 1):
+		return 0
+	case lo > hi: // entries don't fit the rule exactly: trust the largest amount
+		return hi
+	}
+	return (lo + hi) / 2
 }

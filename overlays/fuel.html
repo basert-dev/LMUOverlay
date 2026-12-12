@@ -7,7 +7,6 @@
 <style>
   .rows { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; align-items: baseline; margin-top: 4px; }
   .label { font-size: 12px; color: var(--dim); white-space: nowrap; }
-  .stoptime { font-size: 11px; }
   .big { font-size: 26px; font-weight: 600; text-align: right; }
   .sub { font-size: 12px; color: var(--dim); text-align: right; white-space: nowrap; display: flex; flex-direction: column; }
   .foot { margin-top: 6px; font-size: 12px; display: flex; justify-content: space-between; gap: 8px; }
@@ -43,12 +42,12 @@ overlay((s) => {
   return html`
     <div class="panel">
       <div class="title">
-        <span>${ve ? "Virtual energy" : "Fuel"}</span>
+        <span>${ve ? "Virtual energy" : "Fuel"} ${Trust(r)}</span>
         ${LapsToGo(p.finish)}
       </div>
 
-      ${r.samples === 0
-        ? html`<div class="msg dim">measuring… complete a clean lap</div>`
+      ${!r.source
+        ? html`<div class="msg dim">measuring… a quarter lap to go</div>`
         : p.noStopNeeded
         ? html`<div class="msg ok">No stop needed · ${amount(r.current - p.needTotal)} spare</div>`
         : html`
@@ -57,14 +56,19 @@ overlay((s) => {
             ${StopRow("Stop now", p.now, p.finish.extraLapRisk, amount, ve)}
           </div>`}
 
-      ${r.samples > 0 && Usage(r, amount)}
-      ${r.samples > 0 && !p.noStopNeeded && Savings(p, amount)}
+      ${r.source && Usage(r, amount)}
+      ${r.source && !p.noStopNeeded && Savings(p, amount)}
 
       ${ve && html`
         <div class="ratio">
           <span class="label">Fuel ratio</span>
           <span class="big">${r.fuelRatio ? r.fuelRatio.toFixed(2) : "–"}</span>
         </div>`}
+
+      <div class="ratio">
+        <span class="label">Pit stop (as set in the pit menu)</span>
+        <span class="big">${r.pitMenuStop > 0 ? fmt.secs(r.pitMenuStop) : "–"}</span>
+      </div>
 
       <div class="foot dim">
         <span>${PitWindow(p)}</span>
@@ -82,8 +86,7 @@ function LapsToGo(f) {
   </span>`;
 }
 
-// One pit target, with the stop's expected length (pit lane plus refuelling)
-// under its label. The big number always covers the worst case, including
+// One pit target. The big number always covers the worst case, including
 // the extra lap when ⚑+1 shows. With that risk, "risky" shows the smaller
 // target for the expected finish. Red if you can't get there, orange (with
 // the shortfall) if the tank can't hold enough to reach the flag.
@@ -93,7 +96,7 @@ function StopRow(label, stop, extraLap, amount, ve) {
   // Both capped at a full tank: the risky value would just repeat the big number.
   const showRisky = extraLap && amount(stop.risky, decimals) !== amount(stop.target, decimals);
   return html`
-    <div class="label">${label}<div class="stoptime">${fmt.secs(stop.stopTime)} stop</div></div>
+    <div class="label">${label}</div>
     <div class="big ${status}">${amount(stop.target, decimals)}</div>
     <div class="sub">
       ${!stop.reachable && html`<span class="bad">can't reach</span>`}
@@ -102,14 +105,24 @@ function StopRow(label, stop, extraLap, amount, ve) {
     </div>`;
 }
 
-// Use per lap: the average of the counted laps (how many in brackets) and
-// the last lap. A last lap that wasn't counted (pits) is dimmed.
+// ⚠ while the numbers rest on little data: the game's estimate, the lap you
+// are on, or fewer than 3 of your own clean laps.
+function Trust(r) {
+  if (!r.source || (r.source === "laps" && r.samples >= 3)) return "";
+  const why = r.source === "game" ? "game estimate" : r.source === "lap" ? "this lap" : r.samples + (r.samples === 1 ? " lap" : " laps");
+  return html`<span class="warn">⚠ ${why}</span>`;
+}
+
+// Use per lap: the average (of the counted laps, how many in brackets; or the
+// estimate it starts from) and the last lap. A last lap that wasn't counted
+// (pits) is dimmed.
 function Usage(r, amount) {
+  const avg = r.source === "game" ? "game" : r.source === "lap" ? "this lap" : `avg (${r.samples})`;
   return html`
     <div class="extend">
       <span class="label">Use</span>
       <div class="cell">
-        <span class="lap">avg (${r.samples})</span>
+        <span class="lap">${avg}</span>
         <span class="save">${amount(r.perLap, 2)}</span>
       </div>
       <div class="cell">

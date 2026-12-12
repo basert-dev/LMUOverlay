@@ -157,3 +157,42 @@ func TestCompute_PlannedLapWithReserve(t *testing.T) {
 		t.Fatalf("planned = %+v", p.Planned)
 	}
 }
+
+func TestExtensions(t *testing.T) {
+	// 17 units left, 3 per lap, at the line: the stint ends after lap 5.
+	ext := extensions(17, 3, 0, 5, 30, 0)
+	if len(ext) != 3 {
+		t.Fatalf("got %d extensions, want 3", len(ext))
+	}
+	// +1 lap: 17 over 6 laps = 2.833/lap -> save 0.167/lap.
+	want := []struct {
+		atLap int
+		save  float64
+	}{{6, 3 - 17.0/6}, {7, 3 - 17.0/7}, {8, 3 - 17.0/8}}
+	for i, w := range want {
+		if ext[i].AtLap != w.atLap || !near(ext[i].SavePerLap, w.save) || ext[i].ReachesFlag {
+			t.Errorf("ext[%d] = %+v, want atLap %d save %.4f", i, ext[i], w.atLap, w.save)
+		}
+	}
+}
+
+func TestExtensions_ReachesFlag(t *testing.T) {
+	// 6.5 laps to the flag, stint ends after lap 5: +2 would pass the flag,
+	// so it becomes "save enough to finish" (6.5 laps + 0.3 reserve) and the list ends.
+	ext := extensions(17, 3, 0, 5, 6.5, 0.3)
+	if len(ext) != 2 || ext[0].ReachesFlag || !ext[1].ReachesFlag {
+		t.Fatalf("got %+v", ext)
+	}
+	if !near(ext[1].TargetPerLap, 17/6.8) {
+		t.Errorf("to-flag target = %v, want %v", ext[1].TargetPerLap, 17/6.8)
+	}
+}
+
+func TestCompute_HasExtensions(t *testing.T) {
+	r := Race{Timed: true, TimeLeft: 2000, Me: Car{Pace: 100}, MeIsLeader: true}
+	p := Compute(r, Resource{Current: 60, Capacity: 100, PerLap: 10}, 5, 0, Params{})
+	// Window closes at lap 11 (6 laps on 60); +1 = 60 over 7 laps.
+	if len(p.Extend) != 3 || p.Extend[0].AtLap != 12 || !near(p.Extend[0].SavePerLap, 10-60.0/7) {
+		t.Fatalf("extend = %+v", p.Extend)
+	}
+}

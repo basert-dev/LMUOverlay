@@ -112,3 +112,25 @@ func TestFuelRatio_RoundsUpAndAddsMargin(t *testing.T) {
 		t.Errorf("ratio without fuel samples = %v, want 0", r)
 	}
 }
+
+func TestDamageIntegrity(t *testing.T) {
+	d := &DamageInfo{Dents: [8]uint8{2, 1, 0, 0, 0, 0, 0, 1}}
+	for i := range d.Wheels {
+		d.Wheels[i].Wear = 0.9
+	}
+	d.Wheels[3].Wear = 0.6
+	d.setIntegrity(&lmu.Wearables{Aero: 0.2, Suspension: [4]float64{0, 0.5, 0, 0}})
+	if d.Body != 0.75 || d.Aero != 0.8 || d.Susp != 0.5 || d.Tyre != 0.6 {
+		t.Errorf("body %v aero %v susp %v tyre %v", d.Body, d.Aero, d.Susp, d.Tyre)
+	}
+	if d.Overall != 0.5 || d.Corners != [4]float64{1, 0.5, 1, 1} {
+		t.Errorf("overall %v corners %v", d.Overall, d.Corners)
+	}
+
+	// No REST data: aero/susp unknown, a flat zeroes its corner and the overall.
+	d.Wheels[2].Flat = true
+	d.setIntegrity(nil)
+	if d.Aero != -1 || d.Susp != -1 || d.Tyre != 0 || d.Overall != 0 || d.Corners != [4]float64{-1, -1, 0, -1} {
+		t.Errorf("no-rest: %+v", d)
+	}
+}

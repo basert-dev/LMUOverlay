@@ -19,6 +19,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sync/atomic"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -63,8 +64,10 @@ func run(cfgPath string, headless, demoMode bool) error {
 	if demoMode {
 		eng.SetConnected(true)
 		go demo.Run(ctx, eng.Process)
+		go demo.RunWear(ctx, eng.SetWearables)
 	} else {
 		go lmu.Run(ctx, eng.Process, eng.SetConnected)
+		go lmu.PollWearables(ctx, time.Second, eng.SetWearables)
 	}
 
 	srv := server.New(eng, cfg.OverlayDir, cfg.Hz)

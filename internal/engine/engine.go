@@ -5,6 +5,7 @@ package engine
 import (
 	"math"
 	"sync"
+	"time"
 
 	"lmuoverlay/internal/lmu"
 	"lmuoverlay/internal/strategy"
@@ -77,6 +78,15 @@ type DamageInfo struct {
 	LastImpactAgo float64      `json:"lastImpactAgo"` // seconds since last impact (-1 if none)
 	LastImpactMag float64      `json:"lastImpactMag"`
 	Wheels        [4]lmu.Wheel `json:"wheels"`
+
+	// Integrity, 1 = undamaged .. 0 = destroyed. Aero and Susp come from the
+	// REST API and are -1 while it has not answered for a few seconds.
+	Aero    float64    `json:"aero"`
+	Body    float64    `json:"body"`    // from the 8 dent zones
+	Susp    float64    `json:"susp"`    // worst corner
+	Tyre    float64    `json:"tyre"`    // least tread left; 0 if a tyre is flat or off
+	Overall float64    `json:"overall"` // lowest of aero, body, susp; 0 with a flat or lost wheel
+	Corners [4]float64 `json:"corners"` // per corner FL FR RL RR: worst of suspension and tyre state (-1 unknown)
 }
 
 // Engine is safe for concurrent use.
@@ -87,6 +97,8 @@ type Engine struct {
 	session  sessionKey
 	lastET   float64
 	hasVE    bool // the player's car uses virtual energy (seen in this session)
+	wear     lmu.Wearables
+	wearAt   time.Time
 	state    State
 }
 
@@ -118,6 +130,13 @@ func (e *Engine) SetPlannedLap(lap int) {
 }
 
 // SetConnected records the game connection status.
+// SetWearables stores the latest damage block from the REST API.
+func (e *Engine) SetWearables(w lmu.Wearables) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.wear, e.wearAt = w, time.Now()
+}
+
 func (e *Engine) SetConnected(c bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -197,6 +216,11 @@ func (e *Engine) Process(s *lmu.Snapshot) {
 		if p.LastImpactET > 0 {
 			st.Damage.LastImpactAgo = s.CurrentET - p.LastImpactET
 		}
+		var wear *lmu.Wearables
+		if time.Since(e.wearAt) < 5*time.Second {
+			wear = &e.wear
+		}
+		st.Damage.setIntegrity(wear)
 
 		race := e.race(&st, me, leader, int(s.MaxLaps))
 		t := e.trackers[me.ID]
@@ -287,4 +311,54 @@ func fuelRatio(fuel, ve *stats, sigmaK float64) float64 {
 
 func clamp01(v float64) float64 {
 	return min(max(v, 0), 1)
+}
+
+// setIntegrity fills the 0..1 integrity values. wear is nil when the REST API
+// has no recent answer; aero and suspension are then unknown (-1).
+func (d *DamageInfo) setIntegrity(wear *lmu.Wearables) {
+	dents := 0
+	for _, v := range d.Dents {
+		dents += int(v)
+	}
+	d.Body = 1 - float64(dents)/float64(2*len(d.Dents))
+
+	d.Tyre = 1
+	tyres := [4]float64{}
+	for i, w := range d.Wheels {
+		tyres[i] = clamp01(w.Wear)
+		if w.Flat || w.Detached {
+			tyres[i] = 0
+		}
+		d.Tyre = min(d.Tyre, tyres[i])
+	}
+
+	d.Aero, d.Susp = -1, -1
+	for i := range d.Corners {
+		d.Corners[i] = -1
+	}
+	if wear != nil {
+		d.Aero = 1 - clamp01(wear.Aero)
+		d.Susp = 1
+		for i, s := range wear.Suspension {
+			d.Corners[i] = 1 - clamp01(s)
+			d.Susp = min(d.Susp, d.Corners[i])
+		}
+	}
+	// A flat or missing wheel makes that corner red even without suspension data.
+	for i, w := range d.Wheels {
+		if w.Flat || w.Detached {
+			d.Corners[i] = 0
+		}
+	}
+
+	// Overall is damage only: tread wear is normal, but a flat or lost wheel counts.
+	d.Overall = d.Body
+	if d.Aero >= 0 {
+		d.Overall = min(d.Overall, d.Aero, d.Susp)
+	}
+	for _, w := range d.Wheels {
+		if w.Flat || w.Detached {
+			d.Overall = 0
+		}
+	}
 }

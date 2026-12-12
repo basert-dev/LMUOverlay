@@ -72,3 +72,24 @@ func Run(ctx context.Context, onFrame func(*lmu.Snapshot)) {
 		})
 	}
 }
+
+// RunWear feeds made-up REST damage data: now and then a knock adds some aero
+// damage and damages one suspension corner.
+func RunWear(ctx context.Context, onWear func(lmu.Wearables)) {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	w := lmu.Wearables{Tires: [4]float64{1, 1, 1, 1}}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		if rand.Float64() < 0.08 {
+			w.Aero = min(w.Aero+0.05+rand.Float64()*0.1, 1)
+			c := rand.IntN(4)
+			w.Suspension[c] = min(w.Suspension[c]+rand.Float64()*0.3, 1)
+		}
+		onWear(w)
+	}
+}

@@ -14,12 +14,17 @@
   .msg { font-size: 15px; padding: 6px 0; }
   .ratio { margin-top: 4px; display: flex; justify-content: space-between; align-items: baseline; }
   .ratio .big { font-size: 20px; }
+  .extend { display: grid; grid-template-columns: auto repeat(3, 1fr); gap: 0 8px; align-items: baseline; margin-top: 6px; }
+  .extend .cell { text-align: right; white-space: nowrap; }
+  .extend .save { font-size: 15px; font-weight: 600; }
+  .extend .lap { font-size: 11px; color: var(--dim); margin-right: 4px; }
 </style>
 </head>
 <body>
 <div class="panel">
   <div class="title"><span id="title">Fuel</span><span id="laps"></span></div>
   <div id="content"></div>
+  <div id="extend"></div>
   <div id="ratio"></div>
   <div class="foot dim" id="foot"></div>
 </div>
@@ -33,7 +38,7 @@ overlay((s) => {
   const ve = !!s.energy;
   const r = ve ? s.energy : s.fuel;
   $("#title").textContent = ve ? "Virtual energy" : "Fuel";
-  if (!r) { $("#content").innerHTML = `<div class="msg dim">waiting for car…</div>`; $("#ratio").innerHTML = ""; $("#foot").innerHTML = ""; return; }
+  if (!r) { $("#content").innerHTML = `<div class="msg dim">waiting for car…</div>`; $("#extend").innerHTML = ""; $("#ratio").innerHTML = ""; $("#foot").innerHTML = ""; return; }
 
   const amount = (v, d) => ve ? fmt.pct(v, d) : fmt.n(v, d ?? 1) + " L";
   const p = r.plan;
@@ -57,6 +62,7 @@ overlay((s) => {
     html = `<div class="rows">${row("Stop now", p.now)}${row("Box L" + p.planned.atLap, p.planned)}</div>`;
   }
   $("#content").innerHTML = html;
+  $("#extend").innerHTML = extendHTML(p, amount);
 
   // Fuel ratio for VE cars: one value, valid for any stop.
   $("#ratio").innerHTML = ve
@@ -66,6 +72,19 @@ overlay((s) => {
   const win = p.windowOpen ? (p.twoStops ? `<span class="warn">2 stops</span>` : `window L${p.windowOpen}–L${p.windowClose}`) : "";
   $("#foot").innerHTML = `<span>${amount(r.perLap, 2)}/lap (${r.samples})</span><span>${win}</span><span>${s.timed ? fmt.time(s.timeLeft) : ""}</span>`;
 });
+
+// Saving per lap to stretch the stint by 1-3 laps, spread over every lap until
+// that stop. Colour by how big the saving is compared with normal use.
+function extendHTML(p, amount) {
+  if (!p.extend || !p.extend.length) return "";
+  const cells = p.extend.map((e) => {
+    const frac = p.perLapUsed > 0 ? e.savePerLap / p.perLapUsed : 1;
+    const cls = frac <= 0.05 ? "ok" : frac <= 0.12 ? "warn" : "bad";
+    const where = e.reachesFlag ? "no stop" : "L" + e.atLap;
+    return `<div class="cell"><span class="lap">+${e.laps} ${where}</span><span class="save ${cls}">−${amount(e.savePerLap, 2)}</span></div>`;
+  }).join("");
+  return `<div class="extend"><span class="label">Save/lap</span>${cells}</div>`;
+}
 </script>
 </body>
 </html>

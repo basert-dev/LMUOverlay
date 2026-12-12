@@ -5,48 +5,73 @@
 <title>Damage</title>
 <link rel="stylesheet" href="lib/overlay.css">
 <style>
-  .car { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; margin-top: 6px; }
-  .zone { height: 26px; border-radius: 3px; background: #2a2f36; font-size: 10px; display: grid; place-items: center; color: var(--dim); }
-  .zone.d1 { background: var(--warn); color: #000; }
-  .zone.d2 { background: var(--bad); color: #000; }
-  .zone.mid { background: transparent; }
-  .wheels { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin-top: 6px; font-size: 11px; }
+  .wrap { display: flex; gap: 10px; align-items: stretch; }
+  .rows { display: grid; grid-template-columns: auto auto; gap: 3px 6px; align-content: center; }
+  .rows .k { font-size: 12px; color: var(--dim); background: rgba(255,255,255,0.07); border-radius: 3px; padding: 1px 6px; }
+  .rows .v { font-size: 15px; font-weight: 600; text-align: right; min-width: 30px; }
+  /* Car seen from above, front at the top. */
+  .car { position: relative; width: 64px; border: 2px solid rgba(255,255,255,0.25); border-radius: 14px 14px 8px 8px;
+         display: grid; place-items: center; }
+  .car .overall { font-size: 15px; font-weight: 700; }
+  .wheel { position: absolute; width: 12px; height: 22px; border-radius: 3px; background: #3a4048; }
+  .wheel.fl { left: 5px; top: 8px; } .wheel.fr { right: 5px; top: 8px; }
+  .wheel.rl { left: 5px; bottom: 8px; } .wheel.rr { right: 5px; bottom: 8px; }
+  .wheel.ok { background: var(--ok); } .wheel.warn { background: var(--warn); } .wheel.bad { background: var(--bad); }
   .info { margin-top: 6px; font-size: 12px; }
+  .info:empty { display: none; }
 </style>
 </head>
 <body>
 <div class="panel">
-  <div class="title"><span>Damage</span></div>
-  <!-- 8 dent zones (front at the top). Zone index mapping is a first guess:
-       verify by hitting the wall with the front/rear/sides and adjust. -->
-  <div class="car">
-    <div class="zone" data-z="7">FL</div><div class="zone" data-z="0">F</div><div class="zone" data-z="1">FR</div>
-    <div class="zone" data-z="6">L</div><div class="zone mid"></div><div class="zone" data-z="2">R</div>
-    <div class="zone" data-z="5">RL</div><div class="zone" data-z="4">Re</div><div class="zone" data-z="3">RR</div>
+  <div class="wrap">
+    <div class="rows">
+      <span class="k">Aero</span><span class="v" id="aero"></span>
+      <span class="k">Body</span><span class="v" id="body"></span>
+      <span class="k">Susp</span><span class="v" id="susp"></span>
+      <span class="k">Tyre</span><span class="v" id="tyre"></span>
+    </div>
+    <div class="car">
+      <div class="wheel fl"></div><div class="wheel fr"></div>
+      <div class="wheel rl"></div><div class="wheel rr"></div>
+      <span class="overall" id="overall"></span>
+    </div>
   </div>
-  <div class="wheels" id="wheels"></div>
   <div class="info dim" id="info"></div>
 </div>
 <script src="lib/overlay.js"></script>
 <script>
+// Integrity 1 = undamaged. -1 = unknown (the game's REST API isn't answering).
+const level = (v) => v < 0 ? "" : v >= 0.95 ? "ok" : v >= 0.6 ? "warn" : "bad";
+const num = (v) => v < 0 ? "–" : Math.floor(v * 100 + 1e-9);
+
 overlay((s) => {
   const d = s.damage;
   if (!d) return;
-  document.querySelectorAll(".zone[data-z]").forEach((el) => {
-    const v = d.dents[+el.dataset.z];
-    el.className = "zone" + (v ? " d" + v : "");
+  for (const k of ["aero", "body", "susp"]) {
+    const el = $("#" + k);
+    el.textContent = num(d[k]);
+    el.className = "v " + (d[k] >= 0.95 ? "" : level(d[k]));
+  }
+  // Tyre is tread left: wear, so only colour it when it's getting low.
+  const t = $("#tyre");
+  t.textContent = num(d.tyre);
+  t.className = "v " + (d.tyre < 0.25 ? "bad" : d.tyre < 0.5 ? "warn" : "");
+
+  $("#overall").textContent = num(d.overall) + "%";
+  $("#overall").className = "overall " + (d.overall >= 0.95 ? "" : level(d.overall));
+  ["fl", "fr", "rl", "rr"].forEach((c, i) => {
+    document.querySelector(".wheel." + c).className = "wheel " + c + " " + level(d.corners[i]);
   });
-  const names = ["FL", "FR", "RL", "RR"];
-  $("#wheels").innerHTML = d.wheels.map((w, i) => {
-    // mWear is 1.0 on fresh tyres, so it's the tread that's left.
-    const cls = w.wear < 0.25 ? "bad" : w.wear < 0.5 ? "warn" : "";
-    const st = w.detached ? `<span class="bad">detached</span>` : w.flat ? `<span class="bad">flat</span>` : `<span class="${cls}">${fmt.pct(w.wear)} left</span>`;
-    return `<div>${names[i]} ${st}</div>`;
-  }).join("");
+
   const parts = [];
-  if (d.detached) parts.push(`<span class="bad">parts detached</span>`);
+  d.wheels.forEach((w, i) => {
+    const n = ["FL", "FR", "RL", "RR"][i];
+    if (w.detached) parts.push(`<span class="bad">${n} wheel off</span>`);
+    else if (w.flat) parts.push(`<span class="bad">${n} flat</span>`);
+  });
+  if (d.detached) parts.push(`<span class="bad">parts off</span>`);
   if (d.overheating) parts.push(`<span class="warn">overheating</span>`);
-  if (d.lastImpactAgo >= 0 && d.lastImpactAgo < 30) parts.push(`impact ${fmt.n(d.lastImpactMag, 0)} · ${fmt.n(d.lastImpactAgo, 0)}s ago`);
+  if (d.lastImpactAgo >= 0 && d.lastImpactAgo < 30) parts.push(`impact ${fmt.n(d.lastImpactAgo, 0)}s ago`);
   $("#info").innerHTML = parts.join(" · ");
 });
 </script>

@@ -43,6 +43,19 @@ type Plan struct {
 	WindowOpen   int     `json:"windowOpen"`  // earliest lap a single stop reaches the flag
 	WindowClose  int     `json:"windowClose"` // last lap you can reach on what you have
 	TwoStops     bool    `json:"twoStops"`    // a single stop can't make it
+
+	// Extend lists how much to save per lap to stretch the stint (ending at
+	// WindowClose) by 1, 2 and 3 laps.
+	Extend []Extension `json:"extend,omitempty"`
+}
+
+// Extension is the saving needed to pit Laps later than WindowClose.
+type Extension struct {
+	Laps         int     `json:"laps"`         // extra laps (1..3)
+	AtLap        int     `json:"atLap"`        // the stop lap this gets you to
+	SavePerLap   float64 `json:"savePerLap"`   // use this much less per lap, from now until the stop
+	TargetPerLap float64 `json:"targetPerLap"` // i.e. use at most this per lap
+	ReachesFlag  bool    `json:"reachesFlag"`  // this much saving gets you to the flag without a stop
 }
 
 // Compute builds the fuel/energy plan.
@@ -110,5 +123,34 @@ func Compute(r Race, res Resource, completedLaps, plannedLap int, p Params) Plan
 		plannedLap = max(plan.WindowClose, completedLaps+1)
 	}
 	plan.Planned = stopAt(plannedLap)
+	plan.Extend = extensions(res.Current, perLap, pos, plan.WindowClose, fin.Safe, p.ReserveLaps)
 	return plan
+}
+
+// extensions works out the saving per lap that makes what's left last to the
+// end of lap windowClose+n instead of windowClose. The saving is spread over
+// every lap from now until that stop, the extra laps included. When an
+// extension would reach the flag, it is replaced by the saving needed to
+// finish without stopping (arriving with the reserve), and the list ends.
+func extensions(current, perLap, pos float64, windowClose int, lapsToFlag, reserveLaps float64) []Extension {
+	var out []Extension
+	for n := 1; n <= 3; n++ {
+		lap := windowClose + n
+		dist := float64(lap) - pos // laps from here to that stop
+		e := Extension{Laps: n, AtLap: lap}
+		if dist >= lapsToFlag {
+			dist = lapsToFlag + reserveLaps
+			e.ReachesFlag = true
+		}
+		if dist <= 0 {
+			continue
+		}
+		e.TargetPerLap = current / dist
+		e.SavePerLap = max(perLap-e.TargetPerLap, 0)
+		out = append(out, e)
+		if e.ReachesFlag {
+			break
+		}
+	}
+	return out
 }

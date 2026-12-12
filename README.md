@@ -33,6 +33,15 @@ Overlays are plain HTML files in `overlays/`. **Editing or adding one needs no r
 
 New *data* (a field from shared memory or a new calculation) needs Go changes: add it to `lmu.Snapshot` (`internal/lmu/snapshot.go`), then to `engine.State` (`internal/engine/engine.go`).
 
+## Damage overlay
+
+Integrity values, 100 = undamaged:
+
+- **Aero** and **Susp** (worst corner) come from LMU's local REST API (`localhost:6397/rest/garage/UIScreen/RepairAndRefuel`, `wearables`), polled once a second. They show "–" while the API doesn't answer.
+- **Body** comes from the 8 dent zones in shared memory.
+- **Tyre** is the least tread left (wear, not damage; 0 with a flat or lost wheel).
+- The car shows each corner's suspension state (green / orange / red) and the overall damage: the lowest of Aero, Body and Susp, or 0 with a flat or lost wheel.
+
 ## Fuel / virtual energy overlay
 
 The overlay shows **pit-menu values**: the level you leave the pits with, because that is what LMU's pit menu sets.
@@ -44,6 +53,7 @@ The overlay shows **pit-menu values**: the level you leave the pits with, becaus
 - **Box L*n***: the setting if you pit at the end of lap *n*. This is the latest possible lap unless you set one: `POST /api/planned-lap?lap=N`, `?delta=1` / `?delta=-1`, or `?lap=0` for latest. A hotkey could call this later.
 - **⚑+1**: extra-lap risk. In a timed race, when the clock reaches zero the overall leader finishes their lap, and you finish when you next cross the line after that. If the leader crosses just after you, you drive one more lap. The model runs both cars' line-crossing schedules under pace scenarios (±`sigmaK`·σ) and plans for the worst case. ⚑+1 means that worst case includes a lap more than the expected case.
 - An orange value with **short X** means the tank can't hold enough to reach the flag from that stop: save that much, or stop again.
+- **Save/lap +1 / +2 / +3**: how much less to use per lap, from now until the stop, to pit 1, 2 or 3 laps later than the window closes (e.g. 1 % short with 5 laps to go = 0.2 % per lap). It is measured against the per-lap use with the safety margin. Green is a saving up to 5 % of normal use, orange up to 12 %, red above that. When a saving would get you to the flag, it shows "no stop" instead (arriving with the reserve).
 - The footer shows consumption per lap (with the number of sampled laps), the single-stop pit window, and the time left.
 
 Consumption and pace are averaged over the last `sampleLaps` clean green laps. Laps with a pit visit, a yellow or a refuel are skipped, and so is the first, partial lap. Settings are under `strategy` in `config.json`:
@@ -73,4 +83,4 @@ overlays/        HTML overlays
 
 - The Go structs in `internal/lmu/layout.go` mirror `SharedMemoryInterface.hpp` and `InternalsPlugin.hpp` in `<LMU>\Support\SharedMemoryInterface`. Those headers may not be redistributed, so don't commit them. After a game update, diff them against `layout.go` and run `go test ./internal/lmu` (size/offset checks).
 - Reading follows the SDK protocol: wait on `LMU_Data_HoldEvent` then `LMU_Data_DataEvent`, take the `LMU_SharedMemoryLock*` lock, copy, unlock.
-- `mVirtualEnergy` is a 0..1 fraction (checked live). `mWear` is tread left (1.0 = new). Not yet verified: the mapping of the 8 dent zones in `damage.html`.
+- `mVirtualEnergy` is a 0..1 fraction (checked live). `mWear` is tread left (1.0 = new). REST `wearables` damage is 0 = none .. 1 = destroyed.

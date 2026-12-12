@@ -43,14 +43,30 @@ func (s *stats) meanSigma(fallbackFrac float64) (mean, sigma float64, ok bool) {
 type lapTracker struct {
 	lastLaps   int16
 	lapStartET float64
-	dirty      bool // lap included pits, yellow, refuel, or is the first seen
+	dirty      bool   // lap included pits, yellow, refuel, or is the first seen
+	why        string // first reason the current lap became dirty
 	startFuel  float64
 	startVE    float64
 
 	pace stats
 	fuel stats
 	ve   stats
+
+	log []LapRecord // recent line crossings, newest last (for /api/debug)
 }
+
+// LapRecord is one completed lap as the tracker saw it.
+type LapRecord struct {
+	Lap     int16   `json:"lap"`               // completed-lap count after the crossing
+	AtET    float64 `json:"atET"`              // session time of the crossing
+	Time    float64 `json:"time"`              // lap time
+	Fuel    float64 `json:"fuel,omitempty"`    // fuel used (player only)
+	VE      float64 `json:"ve,omitempty"`      // virtual energy used (player only)
+	Counted bool    `json:"counted"`           // went into the averages
+	Skipped string  `json:"skipped,omitempty"` // why not: pits, yellow, not green, refuel, first lap, lap jump
+}
+
+const lapLogLen = 30
 
 func newLapTracker(window int) *lapTracker {
 	return &lapTracker{
@@ -64,40 +80,71 @@ func newLapTracker(window int) *lapTracker {
 
 // update feeds one snapshot. p may be nil for non-player cars.
 func (t *lapTracker) update(v *lmu.Vehicle, s *lmu.Snapshot, p *lmu.PlayerTelemetry) {
-	if v.InPits || v.UnderYellow || s.GamePhase != 5 { // anything but green
-		t.dirty = true
+	switch {
+	case v.InPits:
+		t.markDirty("pits")
+	case v.UnderYellow:
+		t.markDirty("yellow")
+	case s.GamePhase != 5: // anything but green
+		t.markDirty("not green")
 	}
 	if p != nil && (p.Fuel > t.startFuel+0.05 || p.VirtualEnergy > t.startVE+0.002) {
-		t.dirty = true // refueled
+		t.markDirty("refuel")
 	}
 
 	if v.TotalLaps == t.lastLaps {
 		return
 	}
 	// Line crossing.
-	if t.lastLaps >= 0 && v.TotalLaps == t.lastLaps+1 && !t.dirty {
-		lapTime := s.CurrentET - t.lapStartET
-		if v.LastLapTime > 0 && math.Abs(v.LastLapTime-lapTime) < 2 {
-			lapTime = v.LastLapTime // official time when it already updated
-		}
-		if lapTime > 0 {
-			t.pace.add(lapTime)
+	if t.lastLaps >= 0 {
+		rec := LapRecord{Lap: v.TotalLaps, AtET: s.CurrentET, Time: s.CurrentET - t.lapStartET}
+		if v.LastLapTime > 0 && math.Abs(v.LastLapTime-rec.Time) < 2 {
+			rec.Time = v.LastLapTime // official time when it already updated
 		}
 		if p != nil {
-			if used := t.startFuel - p.Fuel; used > 0 {
-				t.fuel.add(used)
+			rec.Fuel, rec.VE = t.startFuel-p.Fuel, t.startVE-p.VirtualEnergy
+		}
+		switch {
+		case v.TotalLaps != t.lastLaps+1:
+			rec.Skipped = "lap jump"
+		case t.dirty:
+			rec.Skipped = t.why
+		default:
+			rec.Counted = true
+			if rec.Time > 0 {
+				t.pace.add(rec.Time)
 			}
-			if used := t.startVE - p.VirtualEnergy; used > 0 {
-				t.ve.add(used)
+			if p != nil {
+				if rec.Fuel > 0 {
+					t.fuel.add(rec.Fuel)
+				}
+				if rec.VE > 0 {
+					t.ve.add(rec.VE)
+				}
 			}
+		}
+		t.log = append(t.log, rec)
+		if len(t.log) > lapLogLen {
+			t.log = t.log[1:]
 		}
 	}
 	firstSeen := t.lastLaps < 0 // we joined mid-lap: the next lap is partial
 	t.lastLaps = v.TotalLaps
 	t.lapStartET = s.CurrentET
-	t.dirty = v.InPits || firstSeen
+	t.dirty, t.why = false, ""
+	if v.InPits {
+		t.markDirty("pits")
+	} else if firstSeen {
+		t.markDirty("first lap")
+	}
 	if p != nil {
 		t.startFuel, t.startVE = p.Fuel, p.VirtualEnergy
+	}
+}
+
+func (t *lapTracker) markDirty(why string) {
+	if !t.dirty {
+		t.dirty, t.why = true, why
 	}
 }
 

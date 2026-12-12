@@ -99,7 +99,8 @@ type Engine struct {
 	trackers map[int32]*lapTracker
 	session  sessionKey
 	lastET   float64
-	hasVE    bool // the player's car uses virtual energy (seen in this session)
+	hasVE    bool          // the player's car uses virtual energy (seen in this session)
+	lastSnap *lmu.Snapshot // latest frame, for Debug
 	wear     lmu.Wearables
 	wearAt   time.Time
 	inFront  func(gameWindow uintptr) bool // nil: always in front
@@ -169,6 +170,7 @@ func (e *Engine) State() State {
 func (e *Engine) Process(s *lmu.Snapshot) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.lastSnap = s
 
 	// New session or track: forget lap history (slot IDs get reused).
 	// A session restart shows up as the clock going backwards.

@@ -28,6 +28,7 @@ import (
 	"lmuoverlay/internal/demo"
 	"lmuoverlay/internal/engine"
 	"lmuoverlay/internal/lmu"
+	"lmuoverlay/internal/record"
 	"lmuoverlay/internal/server"
 )
 
@@ -35,15 +36,16 @@ func main() {
 	cfgPath := flag.String("config", "config.json", "config file (created with defaults if missing)")
 	headless := flag.Bool("headless", false, "no overlay windows, only the web server")
 	demoMode := flag.Bool("demo", false, "feed a simulated race instead of reading the game")
+	recordOn := flag.Bool("record", false, "start with recording on (otherwise switch it on in the tray menu)")
 	flag.Parse()
 
-	if err := run(*cfgPath, *headless, *demoMode); err != nil {
+	if err := run(*cfgPath, *headless, *demoMode, *recordOn); err != nil {
 		slog.Error("fatal", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(cfgPath string, headless, demoMode bool) error {
+func run(cfgPath string, headless, demoMode, recordOn bool) error {
 	root := appRoot()
 	if !filepath.IsAbs(cfgPath) {
 		cfgPath = filepath.Join(root, cfgPath)
@@ -61,17 +63,33 @@ func run(cfgPath string, headless, demoMode bool) error {
 	defer cancel()
 
 	eng := engine.New(cfg.Strategy)
+
+	// The recorder (off until switched on in the tray menu) sees everything the
+	// engine sees, so a saved recording can be replayed with cmd/lmureplay.
+	rec := record.New(30*time.Minute, func() int { return eng.Settings().PlannedLap })
+	rec.SetOn(recordOn)
+	recDir := filepath.Join(root, "recordings")
+	onFrame := func(s *lmu.Snapshot) {
+		rec.Snapshot(s)
+		eng.Process(s)
+	}
+	onWear := func(w lmu.Wearables) {
+		rec.Wearables(w)
+		eng.SetWearables(w)
+	}
+
 	if demoMode {
 		eng.SetConnected(true)
-		go demo.Run(ctx, eng.Process)
-		go demo.RunWear(ctx, eng.SetWearables)
+		go demo.Run(ctx, onFrame)
+		go demo.RunWear(ctx, onWear)
 	} else {
 		eng.SetFocusCheck(lmu.GameInFront)
-		go lmu.Run(ctx, eng.Process, eng.SetConnected)
-		go lmu.PollWearables(ctx, time.Second, eng.SetWearables)
+		go lmu.Run(ctx, onFrame, eng.SetConnected)
+		go lmu.PollWearables(ctx, time.Second, onWear)
 	}
 
 	srv := server.New(eng, cfg.OverlayDir, cfg.Hz)
+	srv.SetRecorder(rec, recDir)
 	go srv.WatchOverlays(ctx.Done())
 
 	ln, err := net.Listen("tcp", cfg.Listen)
@@ -92,13 +110,15 @@ func run(cfgPath string, headless, demoMode bool) error {
 		<-ctx.Done()
 		return nil
 	}
-	return runWindows(ctx, cancel, cfgPath, &cfg, base, srv)
+	saveRecording := func() (string, error) { return rec.SaveFile(recDir, eng.Settings()) }
+	return runWindows(ctx, cancel, cfgPath, &cfg, base, srv, rec.SetOn, saveRecording, recDir, recordOn)
 }
 
 // runWindows opens one transparent, click-through window per enabled overlay
 // and a tray icon with "Edit layout" (overlays become draggable, with a resize
 // handle; positions are saved when it is turned off) and "Quit".
-func runWindows(ctx context.Context, cancel context.CancelFunc, cfgPath string, cfg *config.Config, base string, srv *server.Server) error {
+func runWindows(ctx context.Context, cancel context.CancelFunc, cfgPath string, cfg *config.Config, base string, srv *server.Server,
+	setRecording func(bool), saveRecording func() (string, error), recDir string, recordOn bool) error {
 	app := application.New(application.Options{
 		Name:        "LMU Overlay",
 		Description: "Le Mans Ultimate overlays",
@@ -170,6 +190,30 @@ func runWindows(ctx context.Context, cancel context.CancelFunc, cfgPath string, 
 	})
 	menu.Add("Open in browser").OnClick(func(*application.Context) {
 		app.Browser.OpenURL(base + "/overlays/")
+	})
+	menu.AddSeparator()
+	// Recording: off by default. Saving only updates the menu label, so no
+	// window pops up over the game.
+	menu.AddCheckbox("Record (last 30 min)", recordOn).OnClick(func(c *application.Context) {
+		on := c.ClickedMenuItem().Checked()
+		setRecording(on)
+		slog.Info("recording", "on", on)
+	})
+	saveItem := menu.Add("Save recording")
+	saveItem.OnClick(func(*application.Context) {
+		path, err := saveRecording()
+		if err != nil {
+			slog.Error("saving recording", "err", err)
+			saveItem.SetLabel("Save recording (nothing recorded)")
+		} else {
+			slog.Info("recording saved", "file", path)
+			saveItem.SetLabel("Save recording (saved " + filepath.Base(path) + ")")
+		}
+		menu.Update()
+	})
+	menu.Add("Open recordings folder").OnClick(func(*application.Context) {
+		os.MkdirAll(recDir, 0o755)
+		app.Browser.OpenFile(recDir)
 	})
 	menu.AddSeparator()
 	menu.Add("Quit").OnClick(func(*application.Context) { app.Quit() })

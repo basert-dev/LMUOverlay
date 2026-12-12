@@ -13,9 +13,11 @@ Overlays for Le Mans Ultimate, written in Go. Reads the game's official shared m
 ```powershell
 go build -o bin/lmuoverlay.exe ./cmd/lmuoverlay
 go build -o bin/lmudump.exe ./cmd/lmudump
+go build -o bin/lmureplay.exe ./cmd/lmureplay
 .\bin\lmuoverlay.exe            # overlay windows + tray icon
 .\bin\lmuoverlay.exe -headless  # web server only: open http://127.0.0.1:8397/overlays/
 .\bin\lmuoverlay.exe -demo      # simulated race (10x speed), no game needed
+.\bin\lmuoverlay.exe -record    # start with recording on
 ```
 
 Run it from the project folder, or set `overlayDir` in `config.json`. That file is created with defaults on first start.
@@ -70,15 +72,34 @@ Consumption and pace are averaged over the last `sampleLaps` clean green laps. L
 | `refuelRate` | liters per second, to include service time (0 = ignore) |
 | `leaderPitLoss` | seconds the leader still loses in the pits before the flag, if known |
 
+## Debugging the numbers
+
+While the app runs, these show what it is working with (local only, port 8397):
+
+- `GET /api/state`: everything the overlays get.
+- `GET /api/debug`: the inputs behind it. The settings, the latest raw game data, and for your car and the leader the sample windows the averages come from, plus the last 30 laps with lap time, fuel and VE used, and whether each was counted (and if not, why: pits, yellow, not green, refuel, first lap).
+
+**Recording** (off by default): tray menu → **Record (last 30 min)** keeps the last 30 minutes of game data in memory. **Save recording** writes it to `recordings/rec-<date>-<time>.jsonl.gz` (also `POST /api/recording/save`, or download it from `GET /api/recording`). Saving only updates the menu label, so nothing pops up over the game. **Open recordings folder** shows the files.
+
+A recording keeps one frame per second plus every frame where a lap count, pits, yellow, the game phase or the fuel level jumps, which is enough to reproduce the lap samples exactly. Replay it with:
+
+```powershell
+.\bin\lmureplay.exe -laps recordings\rec-....jsonl.gz       # your laps: time, use, counted or why not
+.\bin\lmureplay.exe -at 1834 recordings\rec-....jsonl.gz    # state at session time 1834 s
+.\bin\lmureplay.exe -debug recordings\rec-....jsonl.gz      # full debug data at the end
+```
+
 ## Layout of the code
 
 ```
 cmd/lmuoverlay   app: shared memory → engine → HTTP/SSE → overlay windows (Wails v3)
 cmd/lmudump      prints live shared memory values, to check the struct layout
+cmd/lmureplay    replays a saved recording through the engine
 internal/lmu     shared memory structs, lock/event protocol, Snapshot
 internal/engine  lap tracking (pace, consumption), state for overlays
 internal/strategy finish-line model and fuel plan (pure, unit tested)
 internal/server  overlay files, /events (SSE), /api/*
+internal/record  rolling recording of game data, save / read / replay
 internal/demo    simulated race
 overlays/        HTML overlays
 ```

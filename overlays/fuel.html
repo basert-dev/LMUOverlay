@@ -59,7 +59,7 @@ overlay((s) => {
       else if (st.capped) { cls = "warn"; note = `short ${amount(st.shortfall)}`; }
       return `<div class="label">${label}</div><div class="big ${cls}">${amount(st.target, ve ? 0 : 1)}</div><div class="sub ${cls}">${note}</div>`;
     };
-    html = `<div class="rows">${row("Stop now", p.now)}${row("Box L" + p.planned.atLap, p.planned)}</div>`;
+    html = `<div class="rows">${row("Box L" + p.planned.atLap, p.planned)}${row("Stop now", p.now)}</div>`;
   }
   $("#content").innerHTML = html;
   $("#extend").innerHTML = extendHTML(p, amount);
@@ -81,9 +81,9 @@ function extendHTML(p, amount) {
     const frac = p.perLapUsed > 0 ? e.savePerLap / p.perLapUsed : 1;
     const cls = frac <= 0.05 ? "ok" : frac <= 0.12 ? "warn" : "bad";
     const where = e.reachesFlag ? "no stop" : "L" + e.atLap;
-    return `<div class="cell"><span class="lap">+${e.laps} ${where}</span><span class="save ${cls}">−${amount(e.savePerLap, 2)}</span></div>`;
+    return `<div class="cell"><span class="lap">${e.laps} ${where}</span><span class="save ${cls}">${amount(e.savePerLap, 2)}</span></div>`;
   }).join("");
-  return `<div class="extend"><span class="label">Save/lap</span>${cells}</div>`;
+  return `<div class="extend"><span class="label">Save</span>${cells}</div>`;
 }
 </script>
 </body>

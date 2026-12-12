@@ -1,6 +1,11 @@
-// Package record keeps a rolling recording of the game data the engine saw,
-// so a race moment can be saved and replayed through the engine later
-// (cmd/lmureplay, or a test).
+// Package record records the game data the engine sees to a file, so a race
+// can be replayed through the engine later (cmd/lmureplay, or a test).
+//
+// Recording is switched on by hand (tray menu) and streams to
+// recordings/rec-<date>-<time>.jsonl.gz until it is switched off, or until a
+// few minutes after a race session ends. The file is flushed every second, so
+// it can be read while recording (a partial file reads fine) and survives a
+// crash.
 //
 // Recording every frame (~50 Hz with a full field) would be large, so a frame
 // is kept once per second plus every frame where something the lap trackers
@@ -23,6 +28,9 @@ import (
 	"lmuoverlay/internal/lmu"
 )
 
+// AfterRace is how long recording continues after a race session ends.
+const AfterRace = 5 * time.Minute
+
 // Frame is one line of a recording: a snapshot or a REST damage update.
 type Frame struct {
 	At         time.Time      `json:"at"`
@@ -31,88 +39,210 @@ type Frame struct {
 	Wear       *lmu.Wearables `json:"wear,omitempty"`
 }
 
-// Header is the first line of a saved recording.
+// Header is the first line of a recording.
 type Header struct {
-	SavedAt  time.Time       `json:"savedAt"`
-	Settings engine.Settings `json:"settings"`
-	Frames   int             `json:"frames"`
+	StartedAt time.Time       `json:"startedAt"`
+	Settings  engine.Settings `json:"settings"`
+}
+
+// Status describes the current (or last) recording.
+type Status struct {
+	On        bool      `json:"on"`
+	File      string    `json:"file,omitempty"`
+	Frames    int       `json:"frames"`
+	StartedAt time.Time `json:"startedAt,omitzero"`
+	// RaceEndedAt is set once the recorded race is over; recording then stops
+	// AfterRace later.
+	RaceEndedAt time.Time `json:"raceEndedAt,omitzero"`
 }
 
 // Recorder is safe for concurrent use. It starts switched off.
 type Recorder struct {
-	mu      sync.Mutex
-	on      bool
-	window  time.Duration
-	planned func() int
-	frames  []Frame
-	last    *lmu.Snapshot // last recorded snapshot
-	latest  Frame         // newest snapshot offered, saved last even if not kept
+	dir      string
+	settings func() engine.Settings
+	afterEnd time.Duration
+	onStop   func(path string)
+
+	mu        sync.Mutex
+	file      *os.File
+	zw        *gzip.Writer
+	enc       *json.Encoder
+	status    Status
+	last      *lmu.Snapshot // last written snapshot
+	latest    *Frame        // newest snapshot offered, written on stop if it wasn't kept
+	lastFlush time.Time
 }
 
-// New creates a recorder that keeps the last window of data. planned returns
-// the engine's current planned lap (recorded with each snapshot).
-func New(window time.Duration, planned func() int) *Recorder {
-	return &Recorder{window: window, planned: planned}
+// New creates a recorder writing to dir. settings returns the engine's
+// current settings (written at the start, the planned lap with each frame).
+func New(dir string, settings func() engine.Settings) *Recorder {
+	return &Recorder{dir: dir, settings: settings, afterEnd: AfterRace}
 }
 
-// SetOn switches recording on or off. Switching on starts a fresh recording;
-// switching off keeps what was recorded, so it can still be saved.
-func (r *Recorder) SetOn(on bool) {
+// OnStop sets a function called (with the file's path) when recording stops
+// by itself after a race.
+func (r *Recorder) OnStop(f func(path string)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if on && !r.on {
-		r.frames, r.last, r.latest = nil, nil, Frame{}
-	}
-	r.on = on
+	r.onStop = f
 }
 
-// Status reports whether recording is on and how much is kept.
-func (r *Recorder) Status() (on bool, frames int, span time.Duration) {
+// Start begins a new recording file. It does nothing if already recording.
+func (r *Recorder) Start() (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if n := len(r.frames); n > 1 {
-		span = r.frames[n-1].At.Sub(r.frames[0].At)
+	if r.file != nil {
+		return r.status.File, nil
 	}
-	return r.on, len(r.frames), span
+	if err := os.MkdirAll(r.dir, 0o755); err != nil {
+		return "", err
+	}
+	now := time.Now()
+	path := filepath.Join(r.dir, "rec-"+now.Format("20060102-150405")+".jsonl.gz")
+	f, err := os.Create(path)
+	if err != nil {
+		return "", err
+	}
+	r.file, r.zw = f, gzip.NewWriter(f)
+	r.enc = json.NewEncoder(r.zw)
+	r.status = Status{On: true, File: path, StartedAt: now}
+	r.last, r.latest = nil, nil
+	var s engine.Settings
+	if r.settings != nil {
+		s = r.settings()
+	}
+	if err := r.enc.Encode(Header{StartedAt: now, Settings: s}); err != nil {
+		r.closeLocked()
+		return "", err
+	}
+	r.flushLocked(now)
+	return path, nil
+}
+
+// Stop ends the recording and closes the file.
+func (r *Recorder) Stop() (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.status.File, r.closeLocked()
+}
+
+// SetOn starts or stops recording.
+func (r *Recorder) SetOn(on bool) error {
+	var err error
+	if on {
+		_, err = r.Start()
+	} else {
+		_, err = r.Stop()
+	}
+	return err
+}
+
+// Status reports the current (or last) recording.
+func (r *Recorder) Status() Status {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.status
 }
 
 // Snapshot offers a game frame.
 func (r *Recorder) Snapshot(s *lmu.Snapshot) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !r.on {
+	if r.file == nil {
+		r.mu.Unlock()
 		return
 	}
-	f := Frame{At: s.At, Snap: s}
-	if r.planned != nil {
-		f.PlannedLap = r.planned()
+	f := &Frame{At: s.At, Snap: s}
+	if r.settings != nil {
+		f.PlannedLap = r.settings().PlannedLap
 	}
 	r.latest = f
-	if !r.worthKeeping(s) {
-		return
+	if r.worthKeeping(s) {
+		r.writeLocked(f)
+		r.last = s
 	}
-	r.add(f)
-	r.last = s
+	r.trackRaceEnd(s)
+	stop := r.dueToStop(s.At)
+	r.mu.Unlock()
+	if stop {
+		r.autoStop()
+	}
 }
 
 // Wearables offers a REST damage update.
 func (r *Recorder) Wearables(w lmu.Wearables) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.on {
-		r.add(Frame{At: time.Now(), Wear: &w})
+	if r.file != nil {
+		r.writeLocked(&Frame{At: time.Now(), Wear: &w})
 	}
 }
 
-func (r *Recorder) add(f Frame) {
-	r.frames = append(r.frames, f)
-	cut := 0
-	for cut < len(r.frames) && f.At.Sub(r.frames[cut].At) > r.window {
-		cut++
+// Tick stops a recording whose race ended AfterRace ago, also when the game
+// no longer sends frames. Call it now and then (e.g. every 10 s).
+func (r *Recorder) Tick(now time.Time) {
+	r.mu.Lock()
+	stop := r.dueToStop(now)
+	if r.file != nil && now.Sub(r.lastFlush) >= time.Second {
+		r.flushLocked(now)
 	}
-	if cut > 0 {
-		r.frames = append([]Frame(nil), r.frames[cut:]...)
+	r.mu.Unlock()
+	if stop {
+		r.autoStop()
 	}
+}
+
+// trackRaceEnd notes when a race session is over (and forgets it if the
+// session goes on, e.g. a restart).
+func (r *Recorder) trackRaceEnd(s *lmu.Snapshot) {
+	over := s.IsRace() && s.GamePhase == 8
+	switch {
+	case over && r.status.RaceEndedAt.IsZero():
+		r.status.RaceEndedAt = s.At
+	case !over && s.GamePhase != 0:
+		r.status.RaceEndedAt = time.Time{}
+	}
+}
+
+func (r *Recorder) dueToStop(now time.Time) bool {
+	return r.file != nil && !r.status.RaceEndedAt.IsZero() && now.Sub(r.status.RaceEndedAt) >= r.afterEnd
+}
+
+func (r *Recorder) autoStop() {
+	path, _ := r.Stop()
+	r.mu.Lock()
+	cb := r.onStop
+	r.mu.Unlock()
+	if cb != nil {
+		cb(path)
+	}
+}
+
+func (r *Recorder) writeLocked(f *Frame) {
+	if err := r.enc.Encode(f); err != nil {
+		return
+	}
+	r.status.Frames++
+	if f.At.Sub(r.lastFlush) >= time.Second {
+		r.flushLocked(f.At)
+	}
+}
+
+func (r *Recorder) flushLocked(now time.Time) {
+	r.zw.Flush()
+	r.lastFlush = now
+}
+
+func (r *Recorder) closeLocked() error {
+	if r.file == nil {
+		return nil
+	}
+	if r.latest != nil && r.latest.Snap != r.last {
+		r.writeLocked(r.latest) // the moment recording stopped
+	}
+	err := errors.Join(r.zw.Close(), r.file.Close())
+	r.file, r.zw, r.enc = nil, nil, nil
+	r.status.On = false
+	return err
 }
 
 // worthKeeping: once a second, or when something the lap trackers react to changed.
@@ -142,32 +272,8 @@ func (r *Recorder) worthKeeping(s *lmu.Snapshot) bool {
 	return false
 }
 
-// WriteTo writes the recording as gzipped JSON lines: the header, then one
-// frame per line.
-func (r *Recorder) WriteTo(w io.Writer, settings engine.Settings) error {
-	r.mu.Lock()
-	frames := append([]Frame(nil), r.frames...)
-	if r.latest.Snap != nil && r.latest.Snap != r.last {
-		frames = append(frames, r.latest) // the moment of saving
-	}
-	r.mu.Unlock()
-	if len(frames) == 0 {
-		return errors.New("nothing recorded (switch recording on in the tray menu)")
-	}
-	zw := gzip.NewWriter(w)
-	enc := json.NewEncoder(zw)
-	if err := enc.Encode(Header{SavedAt: time.Now(), Settings: settings, Frames: len(frames)}); err != nil {
-		return err
-	}
-	for i := range frames {
-		if err := enc.Encode(&frames[i]); err != nil {
-			return err
-		}
-	}
-	return zw.Close()
-}
-
-// Read loads a recording written by WriteTo.
+// Read loads a recording. A file that is still being written (or was cut
+// off by a crash) reads up to its last complete frame without an error.
 func Read(rd io.Reader) (Header, []Frame, error) {
 	zr, err := gzip.NewReader(rd)
 	if err != nil {
@@ -187,11 +293,24 @@ func Read(rd io.Reader) (Header, []Frame, error) {
 	for sc.Scan() {
 		var f Frame
 		if err := json.Unmarshal(sc.Bytes(), &f); err != nil {
-			return h, frames, err
+			break // a half-written last line
 		}
 		frames = append(frames, f)
 	}
-	return h, frames, sc.Err()
+	if err := sc.Err(); err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return h, frames, err
+	}
+	return h, frames, nil
+}
+
+// ReadFile loads a recording from a file.
+func ReadFile(path string) (Header, []Frame, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return Header{}, nil, err
+	}
+	defer f.Close()
+	return Read(f)
 }
 
 // Replay feeds frames into a new engine with the recorded settings. onFrame,
@@ -213,23 +332,4 @@ func Replay(h Header, frames []Frame, onFrame func(*engine.Engine, *lmu.Snapshot
 		}
 	}
 	return eng
-}
-
-// SaveFile writes the recording to dir/rec-YYYYMMDD-HHMMSS.jsonl.gz and
-// returns the file's path.
-func (r *Recorder) SaveFile(dir string, settings engine.Settings) (string, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	path := filepath.Join(dir, "rec-"+time.Now().Format("20060102-150405")+".jsonl.gz")
-	f, err := os.Create(path)
-	if err != nil {
-		return "", err
-	}
-	if err := r.WriteTo(f, settings); err != nil {
-		f.Close()
-		os.Remove(path)
-		return "", err
-	}
-	return path, f.Close()
 }

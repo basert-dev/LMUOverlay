@@ -66,9 +66,30 @@ func run(cfgPath string, headless, demoMode, recordOn bool) error {
 
 	// The recorder (off until switched on in the tray menu) sees everything the
 	// engine sees, so a saved recording can be replayed with cmd/lmureplay.
-	rec := record.New(30*time.Minute, func() int { return eng.Settings().PlannedLap })
-	rec.SetOn(recordOn)
 	recDir := filepath.Join(root, "recordings")
+	rec := record.New(recDir, eng.Settings)
+	if recordOn {
+		if path, err := rec.Start(); err != nil {
+			slog.Error("recording", "err", err)
+		} else {
+			slog.Info("recording", "file", path)
+		}
+	}
+	defer rec.Stop() // finish the file on quit
+	go func() {
+		// Flushes the file and stops recording after the race, also when the
+		// game no longer sends frames.
+		t := time.NewTicker(5 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-t.C:
+				rec.Tick(now)
+			}
+		}
+	}()
 	onFrame := func(s *lmu.Snapshot) {
 		rec.Snapshot(s)
 		eng.Process(s)
@@ -89,7 +110,7 @@ func run(cfgPath string, headless, demoMode, recordOn bool) error {
 	}
 
 	srv := server.New(eng, cfg.OverlayDir, cfg.Hz)
-	srv.SetRecorder(rec, recDir)
+	srv.SetRecorder(rec)
 	go srv.WatchOverlays(ctx.Done())
 
 	ln, err := net.Listen("tcp", cfg.Listen)
@@ -110,15 +131,14 @@ func run(cfgPath string, headless, demoMode, recordOn bool) error {
 		<-ctx.Done()
 		return nil
 	}
-	saveRecording := func() (string, error) { return rec.SaveFile(recDir, eng.Settings()) }
-	return runWindows(ctx, cancel, cfgPath, &cfg, base, srv, rec.SetOn, saveRecording, recDir, recordOn)
+	return runWindows(ctx, cancel, cfgPath, &cfg, base, srv, rec, recDir)
 }
 
 // runWindows opens one transparent, click-through window per enabled overlay
 // and a tray icon with "Edit layout" (overlays become draggable, with a resize
 // handle; positions are saved when it is turned off) and "Quit".
 func runWindows(ctx context.Context, cancel context.CancelFunc, cfgPath string, cfg *config.Config, base string, srv *server.Server,
-	setRecording func(bool), saveRecording func() (string, error), recDir string, recordOn bool) error {
+	rec *record.Recorder, recDir string) error {
 	app := application.New(application.Options{
 		Name:        "LMU Overlay",
 		Description: "Le Mans Ultimate overlays",
@@ -192,24 +212,30 @@ func runWindows(ctx context.Context, cancel context.CancelFunc, cfgPath string, 
 		app.Browser.OpenURL(base + "/overlays/")
 	})
 	menu.AddSeparator()
-	// Recording: off by default. Saving only updates the menu label, so no
-	// window pops up over the game.
-	menu.AddCheckbox("Record (last 30 min)", recordOn).OnClick(func(c *application.Context) {
-		on := c.ClickedMenuItem().Checked()
-		setRecording(on)
-		slog.Info("recording", "on", on)
-	})
-	saveItem := menu.Add("Save recording")
-	saveItem.OnClick(func(*application.Context) {
-		path, err := saveRecording()
-		if err != nil {
-			slog.Error("saving recording", "err", err)
-			saveItem.SetLabel("Save recording (nothing recorded)")
-		} else {
-			slog.Info("recording saved", "file", path)
-			saveItem.SetLabel("Save recording (saved " + filepath.Base(path) + ")")
+	// Recording (off by default): streams to recordings\ until unticked, or
+	// until 5 minutes after the race ends. No window pops up over the game.
+	recItem := menu.AddCheckbox("Record race", rec.Status().On)
+	recItem.OnClick(func(c *application.Context) {
+		if !c.ClickedMenuItem().Checked() {
+			path, _ := rec.Stop()
+			slog.Info("recording stopped", "file", path)
+			return
 		}
-		menu.Update()
+		path, err := rec.Start()
+		if err != nil {
+			slog.Error("recording", "err", err)
+			recItem.SetChecked(false)
+			menu.Update()
+			return
+		}
+		slog.Info("recording", "file", path)
+	})
+	rec.OnStop(func(path string) {
+		slog.Info("recording stopped after the race", "file", path)
+		go application.InvokeSync(func() {
+			recItem.SetChecked(false)
+			menu.Update()
+		})
 	})
 	menu.Add("Open recordings folder").OnClick(func(*application.Context) {
 		os.MkdirAll(recDir, 0o755)

@@ -17,7 +17,7 @@ go build -o bin/lmureplay.exe ./cmd/lmureplay
 .\bin\lmuoverlay.exe            # overlay windows + tray icon
 .\bin\lmuoverlay.exe -headless  # web server only: open http://127.0.0.1:8397/overlays/
 .\bin\lmuoverlay.exe -demo      # simulated race (10x speed), no game needed
-.\bin\lmuoverlay.exe -record    # start with recording on
+.\bin\lmuoverlay.exe -record    # start with recording on (tray: Record race)
 ```
 
 Run it from the project folder, or set `overlayDir` in `config.json`. That file is created with defaults on first start.
@@ -79,7 +79,7 @@ While the app runs, these show what it is working with (local only, port 8397):
 - `GET /api/state`: everything the overlays get.
 - `GET /api/debug`: the inputs behind it. The settings, the latest raw game data, and for your car and the leader the sample windows the averages come from, plus the last 30 laps with lap time, fuel and VE used, and whether each was counted (and if not, why: pits, yellow, not green, refuel, first lap).
 
-**Recording** (off by default): tray menu → **Record (last 30 min)** keeps the last 30 minutes of game data in memory. **Save recording** writes it to `recordings/rec-<date>-<time>.jsonl.gz` (also `POST /api/recording/save`, or download it from `GET /api/recording`). Saving only updates the menu label, so nothing pops up over the game. **Open recordings folder** shows the files.
+**Recording** (off by default): tray menu → **Record race** streams the game data to `recordings/rec-<date>-<time>.jsonl.gz`. Tick it any time before the race (practice and qualifying are recorded too); it keeps going until you untick it, or stops by itself 5 minutes after the race session ends. The file is written as it goes, so it can be replayed while the race is still running and survives a crash. `/api/debug` shows the current file. **Open recordings folder** shows the files. `-record` starts the app with recording on.
 
 A recording keeps one frame per second plus every frame where a lap count, pits, yellow, the game phase or the fuel level jumps, which is enough to reproduce the lap samples exactly. Replay it with:
 

@@ -1,5 +1,5 @@
-// lmureplay runs a saved recording (tray menu > Save recording, or
-// /api/recording) through the engine and prints what the overlays would have
+// lmureplay runs a recording (tray menu > Record race; it may still be
+// running) through the engine and prints what the overlays would have
 // shown.
 //
 //	lmureplay rec.jsonl.gz            state at the end of the recording
@@ -33,16 +33,11 @@ func main() {
 		os.Exit(2)
 	}
 
-	f, err := os.Open(flag.Arg(0))
+	h, frames, err := record.ReadFile(flag.Arg(0))
 	if err != nil {
 		fail(err)
 	}
-	defer f.Close()
-	h, frames, err := record.Read(f)
-	if err != nil {
-		fail(err)
-	}
-	fmt.Fprintf(os.Stderr, "recording saved %s, %d frames\n", h.SavedAt.Format("2006-01-02 15:04:05"), len(frames))
+	fmt.Fprintf(os.Stderr, "recording started %s, %d frames\n", h.StartedAt.Format("2006-01-02 15:04:05"), len(frames))
 
 	eng := record.Replay(h, frames, func(_ *engine.Engine, s *lmu.Snapshot) bool {
 		return *at < 0 || s.CurrentET < *at

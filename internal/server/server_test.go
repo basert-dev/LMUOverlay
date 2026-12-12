@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -99,49 +98,34 @@ func TestEvents_SendsEditState(t *testing.T) {
 	}
 }
 
-func TestRecordingEndpoints(t *testing.T) {
+func TestDebug_ShowsRecording(t *testing.T) {
 	eng := engine.New(engine.DefaultSettings())
 	s := New(eng, t.TempDir(), 20)
-	rec := record.New(time.Hour, nil)
-	dir := t.TempDir()
-	s.SetRecorder(rec, dir)
+	rec := record.New(t.TempDir(), eng.Settings)
+	s.SetRecorder(rec)
 	h := s.Handler()
-	do := func(method, url string) *httptest.ResponseRecorder {
+	recording := func() record.Status {
 		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequest(method, url, nil))
-		return w
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/api/debug", nil))
+		var d struct {
+			Recording record.Status `json:"recording"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
+			t.Fatal(err)
+		}
+		return d.Recording
 	}
 
-	// Off by default: debug says so, nothing to download or save.
-	var d struct {
-		Recording RecordingStatus `json:"recording"`
+	if st := recording(); st.On {
+		t.Fatalf("recording on by default: %+v", st)
 	}
-	if err := json.Unmarshal(do("GET", "/api/debug").Body.Bytes(), &d); err != nil || d.Recording.On {
-		t.Fatalf("debug recording = %+v, err %v", d.Recording, err)
-	}
-	if c := do("GET", "/api/recording").Code; c != http.StatusConflict {
-		t.Errorf("download while empty: %d, want 409", c)
-	}
-
-	rec.SetOn(true)
-	snap := &lmu.Snapshot{At: time.Now(), Track: "T", PlayerIdx: -1, LeaderIdx: -1}
-	rec.Snapshot(snap)
-	eng.Process(snap)
-	if w := do("GET", "/api/recording"); w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/gzip" {
-		t.Errorf("download: %d %s", w.Code, w.Header().Get("Content-Type"))
-	}
-	w := do("POST", "/api/recording/save")
-	var saved map[string]string
-	json.Unmarshal(w.Body.Bytes(), &saved)
-	if w.Code != http.StatusOK || !strings.HasPrefix(saved["file"], dir) {
-		t.Fatalf("save: %d %s", w.Code, w.Body)
-	}
-	f, err := os.Open(saved["file"])
+	path, err := rec.Start()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	if _, frames, err := record.Read(f); err != nil || len(frames) != 1 {
-		t.Errorf("saved file: %d frames, err %v", len(frames), err)
+	defer rec.Stop()
+	rec.Snapshot(&lmu.Snapshot{At: time.Now(), Track: "T", PlayerIdx: -1, LeaderIdx: -1})
+	if st := recording(); !st.On || st.File != path || st.Frames != 1 {
+		t.Errorf("debug recording = %+v, want on, %s, 1 frame", st, path)
 	}
 }

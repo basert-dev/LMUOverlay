@@ -4,7 +4,6 @@
 package server
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -31,8 +30,7 @@ type Server struct {
 	editing bool
 	windows WindowControl
 
-	rec    *record.Recorder
-	recDir string
+	rec *record.Recorder
 }
 
 // WindowControl moves and resizes overlay windows by name. Deltas are in
@@ -93,9 +91,7 @@ func New(eng *engine.Engine, overlayDir string, hz int) *Server {
 //	/api/planned-lap   POST ?lap=N (0 = latest possible) or ?delta=+1/-1
 //	/api/window/move   POST ?name=&dx=&dy=   (edit mode only)
 //	/api/window/resize POST ?name=&dw=&dh=   (edit mode only)
-//	/api/debug         GET  raw game data, lap samples and recording status
-//	/api/recording     GET  download the recording (gzipped JSON lines)
-//	/api/recording/save POST write the recording to the recordings folder
+//	/api/debug         GET  raw game data, lap samples and recording status (with the file)
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/overlays/", http.StripPrefix("/overlays/", noCache(http.FileServer(http.Dir(s.overlayDir)))))
@@ -105,8 +101,6 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("POST /api/planned-lap", s.plannedLap)
 	mux.HandleFunc("GET /api/debug", s.debug)
-	mux.HandleFunc("GET /api/recording", s.downloadRecording)
-	mux.HandleFunc("POST /api/recording/save", s.saveRecording)
 	mux.HandleFunc("POST /api/window/move", s.windowOp(func(wc WindowControl, name string, a, b int) { wc.Move(name, a, b) }, "dx", "dy"))
 	mux.HandleFunc("POST /api/window/resize", s.windowOp(func(wc WindowControl, name string, a, b int) { wc.Resize(name, a, b) }, "dw", "dh"))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -263,64 +257,24 @@ func writeJSON(w http.ResponseWriter, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-// SetRecorder enables the recording endpoints; saved files go to dir.
-func (s *Server) SetRecorder(rec *record.Recorder, dir string) {
+// SetRecorder adds the recorder's status to /api/debug.
+func (s *Server) SetRecorder(rec *record.Recorder) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.rec, s.recDir = rec, dir
-}
-
-func (s *Server) recorder() (*record.Recorder, string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.rec, s.recDir
-}
-
-// RecordingStatus is the recording part of /api/debug.
-type RecordingStatus struct {
-	On      bool    `json:"on"`
-	Frames  int     `json:"frames"`
-	SpanSec float64 `json:"spanSec"`
+	s.rec = rec
 }
 
 func (s *Server) debug(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	rec := s.rec
+	s.mu.Unlock()
 	out := struct {
 		engine.Debug
-		Recording *RecordingStatus `json:"recording,omitempty"`
+		Recording *record.Status `json:"recording,omitempty"`
 	}{Debug: s.eng.Debug()}
-	if rec, _ := s.recorder(); rec != nil {
-		on, frames, span := rec.Status()
-		out.Recording = &RecordingStatus{On: on, Frames: frames, SpanSec: span.Seconds()}
+	if rec != nil {
+		st := rec.Status()
+		out.Recording = &st
 	}
 	writeJSON(w, out)
-}
-
-func (s *Server) downloadRecording(w http.ResponseWriter, r *http.Request) {
-	rec, _ := s.recorder()
-	if rec == nil {
-		http.Error(w, "recording not available", http.StatusNotFound)
-		return
-	}
-	var buf bytes.Buffer
-	if err := rec.WriteTo(&buf, s.eng.Settings()); err != nil {
-		http.Error(w, err.Error(), http.StatusConflict)
-		return
-	}
-	w.Header().Set("Content-Type", "application/gzip")
-	w.Header().Set("Content-Disposition", `attachment; filename="recording.jsonl.gz"`)
-	w.Write(buf.Bytes())
-}
-
-func (s *Server) saveRecording(w http.ResponseWriter, r *http.Request) {
-	rec, dir := s.recorder()
-	if rec == nil {
-		http.Error(w, "recording not available", http.StatusNotFound)
-		return
-	}
-	path, err := rec.SaveFile(dir, s.eng.Settings())
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusConflict)
-		return
-	}
-	writeJSON(w, map[string]string{"file": path})
 }

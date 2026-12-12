@@ -25,8 +25,8 @@ func TestParseWearables(t *testing.T) {
 	if math.Abs(w.FuelFillRate-3.4) > 1e-6 || math.Abs(w.VEFillRate-0.025) > 1e-9 {
 		t.Errorf("fill rates = %v L/s, %v VE/s; want 3.4, 0.025", w.FuelFillRate, w.VEFillRate)
 	}
-	if w.FixAllDamage != 30 || w.RefuelFixed != 2 || math.Abs(w.MenuStopTime-2.3036) > 1e-3 {
-		t.Errorf("repair %v s, menu stop %v s; want 30, 2.30", w.FixAllDamage, w.MenuStopTime)
+	if w.RefuelFixed != 2 || math.Abs(w.MenuStopTime-2.3036) > 1e-3 {
+		t.Errorf("refuel fixed %v s, menu stop %v s; want 2, 2.30", w.RefuelFixed, w.MenuStopTime)
 	}
 	if _, ok := parseWearables(repairAndRefuel{}); ok {
 		t.Error("empty response should not parse")

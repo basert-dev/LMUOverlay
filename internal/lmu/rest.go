@@ -20,7 +20,6 @@ type Wearables struct {
 
 	FuelFillRate float64 `json:"fuelFillRate,omitempty"` // liters per second
 	VEFillRate   float64 `json:"veFillRate,omitempty"`   // virtual energy (0..1) per second; 0.025 = 0.4 s per 1 %
-	FixAllDamage float64 `json:"fixAllDamage,omitempty"` // seconds to repair all damage (not concurrent with refuelling)
 	RefuelFixed  float64 `json:"refuelFixed,omitempty"`  // seconds every refuel adds on top: fuel nozzle in + out
 	// MenuStopTime is the game's own service-time estimate for what is set
 	// in the pit menu right now (without the pit lane).
@@ -39,7 +38,6 @@ type repairAndRefuel struct {
 		Times struct {
 			FuelFillRate          float64 `json:"FuelFillRate"`
 			VirtualEnergyFillRate float64 `json:"virtualEnergyFillRate"`
-			FixAllDamage          float64 `json:"FixAllDamage"`
 			FuelInsert            float64 `json:"FuelInsert"`
 			FuelRemove            float64 `json:"FuelRemove"`
 		} `json:"times"`
@@ -92,7 +90,6 @@ func parseWearables(r repairAndRefuel) (Wearables, bool) {
 		Aero:         r.Wearables.Body.Aero,
 		FuelFillRate: r.PitStopTimes.Times.FuelFillRate,
 		VEFillRate:   r.PitStopTimes.Times.VirtualEnergyFillRate,
-		FixAllDamage: r.PitStopTimes.Times.FixAllDamage,
 		RefuelFixed:  r.PitStopTimes.Times.FuelInsert + r.PitStopTimes.Times.FuelRemove,
 		MenuStopTime: r.PitStopLength.TimeInSeconds,
 	}

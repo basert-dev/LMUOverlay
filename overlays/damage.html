@@ -10,15 +10,19 @@
   .rows .k { font-size: 12px; color: var(--dim); background: rgba(255,255,255,0.13); border-radius: 3px; padding: 1px 6px; }
   .rows .v { font-size: 15px; font-weight: 600; text-align: right; min-width: 30px; }
   /* Car seen from above, front at the top. */
-  .car { position: relative; width: 64px; border: 2px solid rgba(255,255,255,0.4); border-radius: 14px 14px 8px 8px;
+  .car { position: relative; width: 92px; min-height: 84px; border: 2px solid rgba(255,255,255,0.4); border-radius: 14px 14px 8px 8px;
          display: grid; place-items: center; }
   .car .overall { font-size: 15px; font-weight: 700; }
   .wheel { position: absolute; width: 12px; height: 22px; border-radius: 3px; background: #4a515b; }
   .wheel.fl { left: 5px; top: 8px; } .wheel.fr { right: 5px; top: 8px; }
   .wheel.rl { left: 5px; bottom: 8px; } .wheel.rr { right: 5px; bottom: 8px; }
   .wheel.ok { background: var(--ok); } .wheel.warn { background: var(--warn); } .wheel.bad { background: var(--bad); }
+  /* Suspension damage per corner, beside its wheel. */
+  .susp { position: absolute; font-size: 11px; font-weight: 600; }
+  .susp.fl { left: 20px; top: 11px; } .susp.fr { right: 20px; top: 11px; }
+  .susp.rl { left: 20px; bottom: 11px; } .susp.rr { right: 20px; bottom: 11px; }
   .info { margin-top: 6px; font-size: 12px; }
-  .info .repair { color: var(--fg); font-weight: 600; }
+  .info .stop { color: var(--fg); font-weight: 600; }
 </style>
 </head>
 <body>
@@ -41,6 +45,7 @@ overlay((s) => {
         <div class="car">
           ${Wheel("fl", d.corners[0])}${Wheel("fr", d.corners[1])}
           ${Wheel("rl", d.corners[2])}${Wheel("rr", d.corners[3])}
+          ${["fl", "fr", "rl", "rr"].map((c, i) => SuspDamage(c, d.suspDamage[i]))}
           <span class="overall ${damageStatus(d.overall)}">${percent(d.overall)}%</span>
         </div>
       </div>
@@ -58,12 +63,21 @@ function Wheel(corner, value) {
   return html`<div class="wheel ${corner} ${status}"></div>`;
 }
 
-// Repair time while damaged, then flat or lost wheels, parts off,
-// overheating, recent impact.
+// Suspension damage of one corner in %, shown only when it is damaged
+// (rounded up, so any damage shows as at least 1 %).
+function SuspDamage(corner, v) {
+  if (!(v > 0)) return "";
+  const pct = Math.min(Math.ceil(v * 100 - 1e-9), 100);
+  return html`<span class="susp ${corner} ${damageStatus(1 - v)}">${pct}%</span>`;
+}
+
+// The game's stop time for the pit menu as set now (cycle DAMAGE in the
+// game to compare), then flat or lost wheels, parts off, overheating,
+// recent impact.
 function Warnings(d) {
   const corners = ["FL", "FR", "RL", "RR"];
   const items = [
-    d.repairTime > 0 && html`<span class="repair">repair +${fmt.secs(d.repairTime)}</span>`,
+    d.menuStop > 0 && html`<span>pit menu <span class="stop">${fmt.secs(d.menuStop)}</span></span>`,
     ...d.wheels.map((w, i) =>
       w.detached ? html`<span class="bad">${corners[i]} wheel off</span>`
       : w.flat ? html`<span class="bad">${corners[i]} flat</span>`

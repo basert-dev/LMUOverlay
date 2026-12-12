@@ -98,10 +98,13 @@ type DamageInfo struct {
 	Overall float64    `json:"overall"` // lowest of aero, body, susp; 0 with a flat or lost wheel
 	Corners [4]float64 `json:"corners"` // per corner FL FR RL RR: worst of suspension and tyre state (-1 unknown)
 
-	// RepairTime is what repairing the damage adds to a stop, in seconds
-	// (the game's "fix all damage" time; repairs don't overlap refuelling).
-	// 0 when there is nothing to repair or the game hasn't said yet.
-	RepairTime float64 `json:"repairTime"`
+	// SuspDamage is the suspension damage per corner (FL FR RL RR), 0 = none
+	// .. 1 = destroyed; -1 while the REST API has no recent answer.
+	SuspDamage [4]float64 `json:"suspDamage"`
+	// MenuStop is the game's own stop time for what is set in the pit menu
+	// right now (refuel, tyres, repairs; without the pit lane), in seconds.
+	// 0 when unknown, or while in the pits.
+	MenuStop float64 `json:"menuStop"`
 }
 
 // Engine is safe for concurrent use.
@@ -117,7 +120,6 @@ type Engine struct {
 	wearAt      time.Time
 	fillFuel    float64                       // pit crew refuel rates from the REST API (last known),
 	fillVE      float64                       // liters/s and VE/s; 0 until seen
-	fixAll      float64                       // seconds to repair all damage; 0 until seen
 	refuelFixed float64                       // seconds every refuel adds (nozzle in + out)
 	inFront     func(gameWindow uintptr) bool // nil: always in front
 	state       State
@@ -170,9 +172,6 @@ func (e *Engine) SetWearables(w lmu.Wearables) {
 	}
 	if w.VEFillRate > 0 {
 		e.fillVE = w.VEFillRate
-	}
-	if w.FixAllDamage > 0 {
-		e.fixAll = w.FixAllDamage
 	}
 	if w.FuelFillRate > 0 { // a real pit block: take its fixed time, even 0
 		e.refuelFixed = w.RefuelFixed
@@ -284,9 +283,6 @@ func (e *Engine) Process(s *lmu.Snapshot) {
 			wear = &e.wear
 		}
 		st.Damage.setIntegrity(wear)
-		if st.Damage.Overall >= 0 && st.Damage.Overall < 1 {
-			st.Damage.RepairTime = e.fixAll
-		}
 
 		race := e.race(&st, me, leader, int(s.MaxLaps))
 		t := e.trackers[me.ID]
@@ -403,16 +399,19 @@ func (d *DamageInfo) setIntegrity(wear *lmu.Wearables) {
 	}
 
 	d.Aero, d.Susp = -1, -1
+	d.MenuStop = 0
 	for i := range d.Corners {
-		d.Corners[i] = -1
+		d.Corners[i], d.SuspDamage[i] = -1, -1
 	}
 	if wear != nil {
 		d.Aero = 1 - clamp01(wear.Aero)
 		d.Susp = 1
 		for i, s := range wear.Suspension {
-			d.Corners[i] = 1 - clamp01(s)
+			d.SuspDamage[i] = clamp01(s)
+			d.Corners[i] = 1 - d.SuspDamage[i]
 			d.Susp = min(d.Susp, d.Corners[i])
 		}
+		d.MenuStop = max(wear.MenuStopTime, 0)
 	}
 	// A flat or missing wheel makes that corner red even without suspension data.
 	for i, w := range d.Wheels {

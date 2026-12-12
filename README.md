@@ -49,7 +49,8 @@ Integrity values, 100 = undamaged:
 - **Body** comes from the 8 dent zones in shared memory.
 - **Tyre** is the least tread left (wear, not damage; 0 with a flat or lost wheel).
 - The car shows each corner's suspension state (green / orange / red) and the overall damage: the lowest of Aero, Body and Susp, or 0 with a flat or lost wheel.
-- **repair +X** shows while the car is damaged: the time a repair adds to a stop (the game's "fix all damage" time from `pitStopTimes`). Repairs don't overlap refuelling, so compare it with the stop time in the fuel overlay.
+- Next to each wheel: that corner's **suspension damage** in % (rounded up, so any damage shows), only while it is damaged.
+- **pit menu X**: the game's own stop time for what is set in the pit menu right now (refuel, tyres, repairs; without the pit lane), from `pitStopLength` in the REST API. Cycle DAMAGE (Do Not Repair / Repair Body / Repair All) in the game to compare. In testing, Repair Body was a flat 30 s, and Repair All grew a lot with heavy suspension damage. A dent alone can't be repaired; the game then offers no repair.
 
 ## Fuel / virtual energy overlay
 

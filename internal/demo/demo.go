@@ -78,7 +78,7 @@ func Run(ctx context.Context, onFrame func(*lmu.Snapshot)) {
 func RunWear(ctx context.Context, onWear func(lmu.Wearables)) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
-	w := lmu.Wearables{Tires: [4]float64{1, 1, 1, 1}, FuelFillRate: 3.4, VEFillRate: 0.025, FixAllDamage: 30}
+	w := lmu.Wearables{Tires: [4]float64{1, 1, 1, 1}, FuelFillRate: 3.4, VEFillRate: 0.025, RefuelFixed: 2, MenuStopTime: 2}
 	for {
 		select {
 		case <-ctx.Done():
@@ -89,6 +89,7 @@ func RunWear(ctx context.Context, onWear func(lmu.Wearables)) {
 			w.Aero = min(w.Aero+0.05+rand.Float64()*0.1, 1)
 			c := rand.IntN(4)
 			w.Suspension[c] = min(w.Suspension[c]+rand.Float64()*0.3, 1)
+			w.MenuStopTime = 32 + 60*w.Suspension[c] // like the game: repair body + suspension
 		}
 		onWear(w)
 	}

@@ -102,16 +102,11 @@ func TestEngine_VECar_FuelRatio(t *testing.T) {
 	if r := e.State().Energy.RefuelRate; r != 0.05 {
 		t.Errorf("VE refuel rate after REST = %v, want 0.05", r)
 	}
-	// Repair time shows only while the car is damaged.
-	e.SetWearables(lmu.Wearables{FixAllDamage: 30})
+	// The game's pit menu stop time and suspension damage per corner.
+	e.SetWearables(lmu.Wearables{MenuStopTime: 87.8, Suspension: [4]float64{0, 0.45, 0, 0.35}})
 	e.Process(e.lastSnap)
-	if r := e.State().Damage.RepairTime; r != 0 {
-		t.Errorf("undamaged: repair time %v, want 0", r)
-	}
-	e.SetWearables(lmu.Wearables{FixAllDamage: 30, Aero: 0.2})
-	e.Process(e.lastSnap)
-	if r := e.State().Damage.RepairTime; r != 30 {
-		t.Errorf("damaged aero: repair time %v, want 30", r)
+	if d := e.State().Damage; d.MenuStop != 87.8 || d.SuspDamage != [4]float64{0, 0.45, 0, 0.35} {
+		t.Errorf("menu stop %v, susp damage %v", d.MenuStop, d.SuspDamage)
 	}
 	// 2.0 / 0.03 / 100 = 0.6667 -> rounded up to 0.67 (constant use: sigma 0).
 	if st.Energy.FuelRatio != 0.67 {

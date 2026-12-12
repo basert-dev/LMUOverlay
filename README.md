@@ -62,7 +62,7 @@ The overlay shows **pit-menu values**: the level you leave the pits with, becaus
 - **Save/lap +1 / +2 / +3**: how much less to use per lap, from now until the stop, to pit 1, 2 or 3 laps later than the window closes (e.g. 1 % short with 5 laps to go = 0.2 % per lap). It is measured against the per-lap use with the safety margin. Green is a saving up to 5 % of normal use, orange up to 12 %, red above that. When a saving would get you to the flag, it shows "no stop" instead (arriving with the reserve).
 - The footer shows consumption per lap (with the number of sampled laps), the single-stop pit window, and the time left.
 
-Consumption and pace are averaged over the last `sampleLaps` clean green laps. Laps with a pit visit, a yellow or a refuel are skipped, and so is the first, partial lap. Settings are under `strategy` in `config.json`:
+Consumption and pace are averaged over the last `sampleLaps` clean laps. Laps with a pit visit or a refuel are skipped, and so is the first, partial lap. Yellows don't matter: LMU has no full course yellow and nobody slows down for a local yellow. Settings are under `strategy` in `config.json`:
 
 | key | meaning |
 |---|---|
@@ -77,11 +77,11 @@ Consumption and pace are averaged over the last `sampleLaps` clean green laps. L
 While the app runs, these show what it is working with (local only, port 8397):
 
 - `GET /api/state`: everything the overlays get.
-- `GET /api/debug`: the inputs behind it. The settings, the latest raw game data, and for your car and the leader the sample windows the averages come from, plus the last 30 laps with lap time, fuel and VE used, and whether each was counted (and if not, why: pits, yellow, not green, refuel, first lap).
+- `GET /api/debug`: the inputs behind it. The settings, the latest raw game data, and for your car and the leader the sample windows the averages come from, plus the last 30 laps with lap time, fuel and VE used, and whether each was counted (and if not, why: pits, refuel, first lap).
 
 **Recording** (off by default): tray menu → **Record race** streams the game data to `recordings/rec-<date>-<time>.jsonl.gz`. Tick it any time before the race (practice and qualifying are recorded too); it keeps going until you untick it, or stops by itself 5 minutes after the race session ends. The file is written as it goes, so it can be replayed while the race is still running and survives a crash. `/api/debug` shows the current file. **Open recordings folder** shows the files. `-record` starts the app with recording on.
 
-A recording keeps one frame per second plus every frame where a lap count, pits, yellow, the game phase or the fuel level jumps, which is enough to reproduce the lap samples exactly. Replay it with:
+A recording keeps one frame per second plus every frame where a lap count, pits, the game phase or the fuel level jumps, which is enough to reproduce the lap samples exactly. Replay it with:
 
 ```powershell
 .\bin\lmureplay.exe -laps recordings\rec-....jsonl.gz       # your laps: time, use, counted or why not

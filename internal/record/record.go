@@ -9,8 +9,9 @@
 //
 // Recording every frame (~50 Hz with a full field) would be large, so a frame
 // is kept once per second plus every frame where something the lap trackers
-// react to changes: a lap count, pits, yellow, the game phase, the session,
-// or a refuel. Replaying those frames gives the same lap samples as live.
+// react to changes: a lap count, pits, the session or a refuel (and the game
+// phase, which shows when a race is over). Replaying those frames gives the
+// same lap samples as live.
 package record
 
 import (
@@ -265,7 +266,7 @@ func (r *Recorder) worthKeeping(s *lmu.Snapshot) bool {
 	}
 	for i := range s.Vehicles {
 		v, o := &s.Vehicles[i], prev[s.Vehicles[i].ID]
-		if o == nil || v.TotalLaps != o.TotalLaps || v.InPits != o.InPits || v.UnderYellow != o.UnderYellow {
+		if o == nil || v.TotalLaps != o.TotalLaps || v.InPits != o.InPits {
 			return true
 		}
 	}

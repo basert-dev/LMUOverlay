@@ -38,12 +38,12 @@ func (s *stats) meanSigma(fallbackFrac float64) (mean, sigma float64, ok bool) {
 	return mean, math.Sqrt(sigma / float64(len(s.vals)-1)), true
 }
 
-// lapTracker records clean green-flag laps for one car: lap time and,
+// lapTracker records clean laps for one car: lap time and,
 // for the player, resource use (fuel and virtual energy).
 type lapTracker struct {
 	lastLaps   int16
 	lapStartET float64
-	dirty      bool   // lap included pits, yellow, refuel, or is the first seen
+	dirty      bool   // lap included pits or a refuel, or is the first seen
 	why        string // first reason the current lap became dirty
 	startFuel  float64
 	startVE    float64
@@ -63,7 +63,7 @@ type LapRecord struct {
 	Fuel    float64 `json:"fuel,omitempty"`    // fuel used (player only)
 	VE      float64 `json:"ve,omitempty"`      // virtual energy used (player only)
 	Counted bool    `json:"counted"`           // went into the averages
-	Skipped string  `json:"skipped,omitempty"` // why not: pits, yellow, not green, refuel, first lap, lap jump
+	Skipped string  `json:"skipped,omitempty"` // why not: pits, refuel, first lap
 }
 
 const lapLogLen = 30
@@ -80,13 +80,10 @@ func newLapTracker(window int) *lapTracker {
 
 // update feeds one snapshot. p may be nil for non-player cars.
 func (t *lapTracker) update(v *lmu.Vehicle, s *lmu.Snapshot, p *lmu.PlayerTelemetry) {
-	switch {
-	case v.InPits:
+	// Yellows and the game phase are deliberately ignored: LMU has no full
+	// course yellow, and nobody slows down for a local yellow.
+	if v.InPits {
 		t.markDirty("pits")
-	case v.UnderYellow:
-		t.markDirty("yellow")
-	case s.GamePhase != 5: // anything but green
-		t.markDirty("not green")
 	}
 	if p != nil && (p.Fuel > t.startFuel+0.05 || p.VirtualEnergy > t.startVE+0.002) {
 		t.markDirty("refuel")
@@ -105,8 +102,6 @@ func (t *lapTracker) update(v *lmu.Vehicle, s *lmu.Snapshot, p *lmu.PlayerTeleme
 			rec.Fuel, rec.VE = t.startFuel-p.Fuel, t.startVE-p.VirtualEnergy
 		}
 		switch {
-		case v.TotalLaps != t.lastLaps+1:
-			rec.Skipped = "lap jump"
 		case t.dirty:
 			rec.Skipped = t.why
 		default:

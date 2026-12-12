@@ -7,7 +7,7 @@ import "math"
 type Resource struct {
 	Current     float64
 	Capacity    float64 // tank size (fuel) or 1.0 (virtual energy)
-	PerLap      float64 // average use per green lap
+	PerLap      float64 // average use per clean lap
 	PerLapSigma float64 // spread of per-lap use
 }
 

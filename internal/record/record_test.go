@@ -84,13 +84,17 @@ func TestRecordReplay_MatchesLive(t *testing.T) {
 	if a, b := mustJSON(t, ld.Me), mustJSON(t, rd.Me); a != b {
 		t.Errorf("replayed lap samples differ:\nlive   %s\nreplay %s", a, b)
 	}
-	// The pit lap and the yellow lap were skipped, with reasons.
+	// Only the pit lap and the first lap were skipped. The lap under a local
+	// yellow (lap 5) counts: yellows don't matter in LMU.
 	skipped := map[string]bool{}
 	for _, l := range ld.Me.Laps {
 		skipped[l.Skipped] = true
+		if l.Lap == 5 && !l.Counted {
+			t.Errorf("lap under a local yellow was skipped: %+v", l)
+		}
 	}
-	if !skipped["pits"] || !skipped["yellow"] || !skipped["first lap"] {
-		t.Errorf("expected pits, yellow and first-lap skips, got laps %+v", ld.Me.Laps)
+	if len(skipped) != 3 || !skipped["pits"] || !skipped["first lap"] {
+		t.Errorf("expected only pits and first-lap skips, got laps %+v", ld.Me.Laps)
 	}
 }
 

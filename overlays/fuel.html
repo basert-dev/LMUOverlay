@@ -47,7 +47,7 @@ overlay((s) => {
       </div>
 
       ${r.samples === 0
-        ? html`<div class="msg dim">measuring… complete a clean green lap</div>`
+        ? html`<div class="msg dim">measuring… complete a clean lap</div>`
         : p.noStopNeeded
         ? html`<div class="msg ok">No stop needed · ${amount(r.current - p.needTotal)} spare</div>`
         : html`

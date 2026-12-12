@@ -6,12 +6,18 @@
 // Layout edit mode (tray menu > Edit layout): the window becomes draggable,
 // with a resize handle in the bottom-right corner. The window name comes from
 // the ?win= query parameter the app adds to each overlay window's URL.
+//
+// In the app's windows (with ?win=) the content hides unless you are on track
+// (driving or watching cars) with the game in front, like TinyPedal. Menus,
+// garage, setup and other apps hide it; edit mode always shows it.
 function overlay(render) {
+  const inWindow = new URLSearchParams(location.search).has("win");
   const connect = () => {
     const es = new EventSource("/events");
     es.addEventListener("state", (e) => {
       const s = JSON.parse(e.data);
       document.body.classList.toggle("offline", !s.connected);
+      if (inWindow) document.body.classList.toggle("offtrack", !s.show);
       try { render(s); } catch (err) { console.error(err); }
     });
     es.addEventListener("reload", () => location.reload());
@@ -20,6 +26,7 @@ function overlay(render) {
     });
     es.onerror = () => {
       document.body.classList.add("offline");
+      if (inWindow) document.body.classList.add("offtrack");
       es.close();
       setTimeout(connect, 1000);
     };

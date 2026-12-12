@@ -66,6 +66,7 @@ func run(cfgPath string, headless, demoMode bool) error {
 		go demo.Run(ctx, eng.Process)
 		go demo.RunWear(ctx, eng.SetWearables)
 	} else {
+		eng.SetFocusCheck(lmu.GameInFront)
 		go lmu.Run(ctx, eng.Process, eng.SetConnected)
 		go lmu.PollWearables(ctx, time.Second, eng.SetWearables)
 	}

@@ -17,6 +17,9 @@ type Snapshot struct {
 	GamePhase   uint8   `json:"gamePhase"` // 5 green, 6 FCY/SC, 8 over, 9 paused
 	YellowState int8    `json:"yellowState"`
 	InRealtime  bool    `json:"inRealtime"`
+	// OptionsLocation: 0 main UI, 1 track loading, 2 monitor, 3 on track.
+	OptionsLocation uint8   `json:"optionsLocation"`
+	AppWindow       uintptr `json:"-"` // the game's main window (HWND)
 
 	Vehicles  []Vehicle `json:"vehicles"`
 	PlayerIdx int       `json:"playerIdx"` // index into Vehicles, -1 if none
@@ -81,19 +84,21 @@ type Wheel struct {
 func NewSnapshot(o *ObjectOut, at time.Time) *Snapshot {
 	si := &o.Scoring.ScoringInfo
 	s := &Snapshot{
-		At:          at,
-		GameVersion: o.Generic.GameVersion,
-		Track:       CString(si.TrackName[:]),
-		Session:     si.Session,
-		CurrentET:   si.CurrentET.V(),
-		EndET:       si.EndET.V(),
-		MaxLaps:     si.MaxLaps,
-		LapLength:   si.LapDist.V(),
-		GamePhase:   si.GamePhase,
-		YellowState: si.YellowFlagState,
-		InRealtime:  si.InRealtime,
-		PlayerIdx:   -1,
-		LeaderIdx:   -1,
+		At:              at,
+		GameVersion:     o.Generic.GameVersion,
+		Track:           CString(si.TrackName[:]),
+		Session:         si.Session,
+		CurrentET:       si.CurrentET.V(),
+		EndET:           si.EndET.V(),
+		MaxLaps:         si.MaxLaps,
+		LapLength:       si.LapDist.V(),
+		GamePhase:       si.GamePhase,
+		YellowState:     si.YellowFlagState,
+		InRealtime:      si.InRealtime,
+		OptionsLocation: o.Generic.AppInfo.OptionsLocation,
+		AppWindow:       uintptr(o.Generic.AppInfo.AppWindow[0]) | uintptr(o.Generic.AppInfo.AppWindow[1])<<32,
+		PlayerIdx:       -1,
+		LeaderIdx:       -1,
 	}
 
 	n := clamp(int(si.NumVehicles), 0, MaxVehicles)

@@ -75,3 +75,6 @@ body.editing .resize-handle {
   clip-path: polygon(100% 0, 100% 100%, 0 100%);
   cursor: nwse-resize;
 }
+
+/* Not driving (menus, garage, setup): hide, unless editing the layout. */
+body.offtrack:not(.editing) > * { visibility: hidden; }

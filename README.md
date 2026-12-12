@@ -33,6 +33,10 @@ Overlays are plain HTML files in `overlays/`. **Editing or adding one needs no r
 
 New *data* (a field from shared memory or a new calculation) needs Go changes: add it to `lmu.Snapshot` (`internal/lmu/snapshot.go`), then to `engine.State` (`internal/engine/engine.go`).
 
+## When overlays show
+
+The overlay windows show only while you are on track (driving, or watching cars: the game reports realtime or "on track") **and** LMU is the window in front. Menus, the garage, setup screens and switching to another app or the desktop hide them, like TinyPedal. Edit layout always shows them. In a browser (no `?win=`) pages always show.
+
 ## Damage overlay
 
 Integrity values, 100 = undamaged:

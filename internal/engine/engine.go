@@ -35,6 +35,9 @@ type State struct {
 	Timed     bool    `json:"timed"`
 	TimeLeft  float64 `json:"timeLeft"`
 	GamePhase uint8   `json:"gamePhase"`
+	Driving   bool    `json:"driving"`         // on track: driving or watching cars (not garage, monitor or menus)
+	Show      bool    `json:"show"`            // overlays should be visible: driving and the game is the window in front
+	Location  uint8   `json:"optionsLocation"` // 0 main UI, 1 loading, 2 monitor, 3 on track
 
 	Me     *CarInfo `json:"me,omitempty"`
 	Leader *CarInfo `json:"leader,omitempty"`
@@ -99,6 +102,7 @@ type Engine struct {
 	hasVE    bool // the player's car uses virtual energy (seen in this session)
 	wear     lmu.Wearables
 	wearAt   time.Time
+	inFront  func(gameWindow uintptr) bool // nil: always in front
 	state    State
 }
 
@@ -130,6 +134,14 @@ func (e *Engine) SetPlannedLap(lap int) {
 }
 
 // SetConnected records the game connection status.
+// SetFocusCheck sets the function that reports whether the game window is in
+// front. Without one (demo mode) the game always counts as in front.
+func (e *Engine) SetFocusCheck(f func(gameWindow uintptr) bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.inFront = f
+}
+
 // SetWearables stores the latest damage block from the REST API.
 func (e *Engine) SetWearables(w lmu.Wearables) {
 	e.mu.Lock()
@@ -174,7 +186,10 @@ func (e *Engine) Process(s *lmu.Snapshot) {
 		Timed:     s.EndET > 0 && (s.MaxLaps <= 0 || s.MaxLaps >= 10000), // timed races carry a huge MaxLaps
 		TimeLeft:  s.EndET - s.CurrentET,
 		GamePhase: s.GamePhase,
+		Driving:   s.InRealtime || s.OptionsLocation == 3,
+		Location:  s.OptionsLocation,
 	}
+	st.Show = st.Driving && (e.inFront == nil || e.inFront(s.AppWindow))
 
 	var me, leader *lmu.Vehicle
 	for i := range s.Vehicles {

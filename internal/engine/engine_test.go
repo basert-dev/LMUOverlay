@@ -134,3 +134,31 @@ func TestDamageIntegrity(t *testing.T) {
 		t.Errorf("no-rest: %+v", d)
 	}
 }
+
+func TestState_Driving(t *testing.T) {
+	e := New(DefaultSettings())
+	snap := &lmu.Snapshot{Track: "Test", Session: 10, LapLength: 5000, PlayerIdx: -1, LeaderIdx: -1}
+	e.Process(snap)
+	if e.State().Driving {
+		t.Error("menus/garage: driving should be false")
+	}
+	snap.InRealtime = true
+	e.Process(snap)
+	if st := e.State(); !st.Driving || !st.Show {
+		t.Errorf("on track: driving %v show %v, want both true", st.Driving, st.Show)
+	}
+
+	// Spectating on track also counts.
+	snap.InRealtime, snap.OptionsLocation = false, 3
+	e.Process(snap)
+	if !e.State().Show {
+		t.Error("watching on track: show should be true")
+	}
+
+	// Another app in front hides it.
+	e.SetFocusCheck(func(uintptr) bool { return false })
+	e.Process(snap)
+	if st := e.State(); !st.Driving || st.Show {
+		t.Errorf("game in background: driving %v show %v", st.Driving, st.Show)
+	}
+}

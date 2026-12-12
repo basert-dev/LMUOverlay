@@ -35,7 +35,10 @@ New *data* (a field from shared memory or a new calculation) needs Go changes: a
 
 ## Fuel / virtual energy overlay
 
-The overlay shows **pit-menu values**: the level you leave the pits with, because that is what LMU's pit menu sets. It uses virtual energy for cars that have it (Hypercar, LMGT3) and fuel otherwise.
+The overlay shows **pit-menu values**: the level you leave the pits with, because that is what LMU's pit menu sets.
+
+- **Fuel-only cars** (e.g. LMP2): everything in liters.
+- **VE cars** (Hypercar, LMGT3): everything in % virtual energy, plus the **fuel ratio** to set in the pit menu: liters of fuel per 100 % VE (0.68 = 68 L at 100 %). It is fuel per lap (plus the `sigmaK` margin) divided by VE per lap, rounded up to 0.01, so fuel never runs out before VE. It is the same for any stop, because fuel and VE cover the same laps.
 
 - **Stop now**: the setting if you pit at the end of the current lap.
 - **Box L*n***: the setting if you pit at the end of lap *n*. This is the latest possible lap unless you set one: `POST /api/planned-lap?lap=N`, `?delta=1` / `?delta=-1`, or `?lap=0` for latest. A hotkey could call this later.
@@ -70,4 +73,4 @@ overlays/        HTML overlays
 
 - The Go structs in `internal/lmu/layout.go` mirror `SharedMemoryInterface.hpp` and `InternalsPlugin.hpp` in `<LMU>\Support\SharedMemoryInterface`. Those headers may not be redistributed, so don't commit them. After a game update, diff them against `layout.go` and run `go test ./internal/lmu` (size/offset checks).
 - Reading follows the SDK protocol: wait on `LMU_Data_HoldEvent` then `LMU_Data_DataEvent`, take the `LMU_SharedMemoryLock*` lock, copy, unlock.
-- Not yet verified against a live session: the unit of `mVirtualEnergy` (assumed to be a 0..1 fraction) and the mapping of the 8 dent zones in `damage.html`. Check both with `lmudump` on track.
+- `mVirtualEnergy` is a 0..1 fraction (checked live). `mWear` is tread left (1.0 = new). Not yet verified: the mapping of the 8 dent zones in `damage.html`.

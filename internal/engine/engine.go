@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"math"
 	"sync"
 
 	"lmuoverlay/internal/lmu"
@@ -61,6 +62,11 @@ type ResourceInfo struct {
 	PerLap   float64       `json:"perLap"` // measured average, without margin
 	Samples  int           `json:"samples"`
 	Plan     strategy.Plan `json:"plan"`
+
+	// FuelRatio (virtual energy only) is the pit-menu fuel ratio: liters of
+	// fuel per 100 % VE (0.68 = 68 L at 100 %). 0 until both fuel and VE use
+	// have been measured.
+	FuelRatio float64 `json:"fuelRatio,omitempty"`
 }
 
 // DamageInfo is the player's damage state.
@@ -80,6 +86,7 @@ type Engine struct {
 	trackers map[int32]*lapTracker
 	session  sessionKey
 	lastET   float64
+	hasVE    bool // the player's car uses virtual energy (seen in this session)
 	state    State
 }
 
@@ -137,6 +144,7 @@ func (e *Engine) Process(s *lmu.Snapshot) {
 	if k := (sessionKey{s.Track, s.Session}); k != e.session || s.CurrentET < e.lastET-1 {
 		e.session = k
 		e.trackers = map[int32]*lapTracker{}
+		e.hasVE = false
 	}
 	e.lastET = s.CurrentET
 
@@ -192,10 +200,16 @@ func (e *Engine) Process(s *lmu.Snapshot) {
 
 		race := e.race(&st, me, leader, int(s.MaxLaps))
 		t := e.trackers[me.ID]
-		st.Fuel = e.resource(race, &t.fuel, p.Fuel, p.FuelCapacity, int(me.TotalLaps), 1)
 		if p.VirtualEnergy > 0 {
-			// mVirtualEnergy appears to be a 0..1 fraction; verify with lmudump.
+			e.hasVE = true
+		}
+		if e.hasVE {
+			// VE cars: virtual energy (a 0..1 fraction) is the limit and the
+			// pit menu sets it; fuel follows through the fuel ratio.
 			st.Energy = e.resource(race, &t.ve, p.VirtualEnergy, 1, int(me.TotalLaps), 0)
+			st.Energy.FuelRatio = fuelRatio(&t.fuel, &t.ve, e.settings.SigmaK)
+		} else {
+			st.Fuel = e.resource(race, &t.fuel, p.Fuel, p.FuelCapacity, int(me.TotalLaps), 1)
 		}
 	}
 	e.state = st
@@ -254,6 +268,21 @@ func (e *Engine) resource(r strategy.Race, st *stats, cur, capacity float64, lap
 		RefuelRate:  e.settings.RefuelRate * refuelScale,
 	})
 	return info
+}
+
+// fuelRatio returns the pit-menu fuel ratio (liters per 100 % VE) that keeps
+// fuel from running out before virtual energy: fuel use per lap (with the
+// sigmaK safety margin) divided by average VE use per lap, rounded UP to the
+// menu's 0.01 steps. The ratio is independent of when you stop, because fuel
+// and VE are both needed for the same laps.
+func fuelRatio(fuel, ve *stats, sigmaK float64) float64 {
+	fm, fs, okF := fuel.meanSigma(0.03)
+	vm, _, okV := ve.meanSigma(0.03)
+	if !okF || !okV || vm <= 0 {
+		return 0
+	}
+	r := (fm + sigmaK*fs) / vm / 100
+	return math.Ceil(r*100-1e-9) / 100
 }
 
 func clamp01(v float64) float64 {

@@ -12,28 +12,30 @@
   .foot { margin-top: 6px; font-size: 12px; display: flex; justify-content: space-between; gap: 8px; }
   .risk { color: var(--warn); font-weight: 600; }
   .msg { font-size: 15px; padding: 6px 0; }
+  .ratio { margin-top: 4px; display: flex; justify-content: space-between; align-items: baseline; }
+  .ratio .big { font-size: 20px; }
 </style>
 </head>
 <body>
 <div class="panel">
   <div class="title"><span id="title">Fuel</span><span id="laps"></span></div>
   <div id="content"></div>
+  <div id="ratio"></div>
   <div class="foot dim" id="foot"></div>
-  <div class="foot dim" id="secondary"></div>
 </div>
 <script src="lib/overlay.js"></script>
 <script>
 // Pit-menu values: the level you LEAVE the pits with.
-// Primary resource is virtual energy when the car has it, else fuel.
+//  - VE cars (Hypercar, LMGT3): everything in % virtual energy, plus the fuel
+//    ratio to set (liters per 100 % VE).
+//  - Fuel-only cars: everything in liters.
 overlay((s) => {
-  const energy = s.energy && s.energy.capacity > 0 ? s.energy : null;
-  const r = energy || s.fuel;
-  const unit = energy ? "%" : "L";
-  $("#title").textContent = energy ? "Virtual energy" : "Fuel";
-  if (!r) { $("#content").innerHTML = `<div class="msg dim">waiting for car…</div>`; return; }
+  const ve = !!s.energy;
+  const r = ve ? s.energy : s.fuel;
+  $("#title").textContent = ve ? "Virtual energy" : "Fuel";
+  if (!r) { $("#content").innerHTML = `<div class="msg dim">waiting for car…</div>`; $("#ratio").innerHTML = ""; $("#foot").innerHTML = ""; return; }
 
-  const val = (st) => energy ? fmt.pct(st.targetPct) : fmt.n(st.target, 1) + " L";
-  const subOf = (st) => energy ? "" : fmt.pct(st.targetPct);
+  const amount = (v, d) => ve ? fmt.pct(v, d) : fmt.n(v, d ?? 1) + " L";
   const p = r.plan;
   const f = p.finish || {};
   $("#laps").innerHTML = f.expected
@@ -44,30 +46,25 @@ overlay((s) => {
   if (r.samples === 0) {
     html = `<div class="msg dim">measuring… complete a clean green lap</div>`;
   } else if (p.noStopNeeded) {
-    const left = r.current - p.needTotal;
-    html = `<div class="msg ok">No stop needed · ${energy ? fmt.pct(left) : fmt.n(left) + " L"} spare</div>`;
+    html = `<div class="msg ok">No stop needed · ${amount(r.current - p.needTotal)} spare</div>`;
   } else {
     const row = (label, st) => {
-      let cls = "", note = subOf(st);
+      let cls = "", note = "";
       if (!st.reachable) { cls = "bad"; note = "can't reach"; }
-      else if (st.capped) { cls = "warn"; note = `short ${energy ? fmt.pct(st.shortfall) : fmt.n(st.shortfall) + " L"}`; }
-      return `<div class="label">${label}</div><div class="big ${cls}">${val(st)}</div><div class="sub ${cls}">${note}</div>`;
+      else if (st.capped) { cls = "warn"; note = `short ${amount(st.shortfall)}`; }
+      return `<div class="label">${label}</div><div class="big ${cls}">${amount(st.target, ve ? 0 : 1)}</div><div class="sub ${cls}">${note}</div>`;
     };
-    html = `<div class="rows">
-      ${row("Stop now", p.now)}
-      ${row("Box L" + p.planned.atLap, p.planned)}
-    </div>`;
+    html = `<div class="rows">${row("Stop now", p.now)}${row("Box L" + p.planned.atLap, p.planned)}</div>`;
   }
   $("#content").innerHTML = html;
 
-  const per = energy ? fmt.pct(r.perLap, 2) : fmt.n(r.perLap, 2) + " L";
-  const win = p.windowOpen ? (p.twoStops ? `<span class="warn">2 stops</span>` : `window L${p.windowOpen}–L${p.windowClose}`) : "";
-  $("#foot").innerHTML = `<span>${per}/lap (${r.samples})</span><span>${win}</span><span>${s.timed ? fmt.time(s.timeLeft) : ""}</span>`;
-
-  // With virtual energy, also show fuel for reference.
-  $("#secondary").innerHTML = energy && s.fuel
-    ? `<span>fuel ${fmt.n(s.fuel.current)} / ${fmt.n(s.fuel.capacity, 0)} L</span><span>${fmt.n(s.fuel.perLap, 2)} L/lap</span>`
+  // Fuel ratio for VE cars: one value, valid for any stop.
+  $("#ratio").innerHTML = ve
+    ? `<div class="ratio"><span class="label">Fuel ratio</span><span class="big">${r.fuelRatio ? r.fuelRatio.toFixed(2) : "–"}</span></div>`
     : "";
+
+  const win = p.windowOpen ? (p.twoStops ? `<span class="warn">2 stops</span>` : `window L${p.windowOpen}–L${p.windowClose}`) : "";
+  $("#foot").innerHTML = `<span>${amount(r.perLap, 2)}/lap (${r.samples})</span><span>${win}</span><span>${s.timed ? fmt.time(s.timeLeft) : ""}</span>`;
 });
 </script>
 </body>

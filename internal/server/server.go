@@ -38,6 +38,10 @@ type Server struct {
 type WindowControl interface {
 	Move(name string, dx, dy int)
 	Resize(name string, dw, dh int)
+	// FitHeight sets the window's height to h, keeping its width: overlays
+	// size their windows to their content, so they fit at any resolution
+	// and display scaling.
+	FitHeight(name string, h int)
 }
 
 // SetWindowControl lets overlays drag their own windows in edit mode.
@@ -91,6 +95,7 @@ func New(eng *engine.Engine, overlayDir string, hz int) *Server {
 //	/api/planned-lap   POST ?lap=N (0 = latest possible) or ?delta=+1/-1
 //	/api/window/move   POST ?name=&dx=&dy=   (edit mode only)
 //	/api/window/resize POST ?name=&dw=&dh=   (edit mode only)
+//	/api/window/fit    POST ?name=&h=        height to fit the content (any time)
 //	/api/debug         GET  raw game data, lap samples and recording status (with the file)
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -103,6 +108,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/debug", s.debug)
 	mux.HandleFunc("POST /api/window/move", s.windowOp(func(wc WindowControl, name string, a, b int) { wc.Move(name, a, b) }, "dx", "dy"))
 	mux.HandleFunc("POST /api/window/resize", s.windowOp(func(wc WindowControl, name string, a, b int) { wc.Resize(name, a, b) }, "dw", "dh"))
+	mux.HandleFunc("POST /api/window/fit", s.fitWindow)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
@@ -243,6 +249,26 @@ func (s *Server) windowOp(op func(WindowControl, string, int, int), pa, pb strin
 		op(wc, q.Get("name"), a, b)
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// fitWindow handles /api/window/fit. Unlike move and resize it works outside
+// edit mode, since content (and with it the height) changes while racing.
+func (s *Server) fitWindow(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	wc := s.windows
+	s.mu.Unlock()
+	if wc == nil {
+		http.Error(w, "no windows", http.StatusConflict)
+		return
+	}
+	q := r.URL.Query()
+	h, err := strconv.Atoi(q.Get("h"))
+	if q.Get("name") == "" || err != nil || h < 20 || h > 4000 {
+		http.Error(w, "need name and h (20..4000)", http.StatusBadRequest)
+		return
+	}
+	wc.FitHeight(q.Get("name"), h)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func noCache(h http.Handler) http.Handler {

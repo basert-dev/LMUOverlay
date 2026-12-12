@@ -17,6 +17,7 @@ type Params struct {
 	SigmaK      float64 // how many std devs to add to consumption and pace scenarios
 	PitLoss     float64 // seconds lost driving through the pit lane (without service)
 	RefuelRate  float64 // resource units per second while refueling (0 = ignore service time)
+	RefuelFixed float64 // seconds every refuel takes on top (nozzle in and out)
 }
 
 // Stop describes refueling at the end of a given lap.
@@ -30,6 +31,9 @@ type Stop struct {
 	Capped        bool    `json:"capped"`        // the tank is too small to reach the flag from this stop
 	Shortfall     float64 `json:"shortfall"`     // what doesn't fit: save this much or stop again
 	Reachable     bool    `json:"reachable"`     // enough resource to get to this stop
+	// StopTime is the expected time lost to this stop: the pit lane plus
+	// refuelling Add (without repairs, tyres or a driver change).
+	StopTime float64 `json:"stopTime"`
 
 	// Risky is the pit-menu value for the expected finish, without the extra
 	// lap the leader may give you. It differs from Target only when the plan's
@@ -94,7 +98,7 @@ func Compute(r Race, res Resource, completedLaps, plannedLap int, p Params) Plan
 	// Second pass: include the time lost to the stop.
 	pitTime := p.PitLoss
 	if p.RefuelRate > 0 {
-		pitTime += (need - res.Current) / p.RefuelRate
+		pitTime += p.RefuelFixed + (need-res.Current)/p.RefuelRate
 	}
 	fin = LapsToGo(r, pitTime, p.SigmaK)
 	need = (fin.Safe + p.ReserveLaps) * perLap
@@ -126,6 +130,10 @@ func Compute(r Race, res Resource, completedLaps, plannedLap int, p Params) Plan
 		}
 		s.TargetPct = s.Target / res.Capacity
 		s.Add = max(s.Target-max(s.AtStop, 0), 0)
+		s.StopTime = p.PitLoss
+		if p.RefuelRate > 0 && s.Add > 0 {
+			s.StopTime += p.RefuelFixed + s.Add/p.RefuelRate
+		}
 		return s
 	}
 	plan.Now = stopAt(completedLaps + 1)

@@ -10,8 +10,11 @@
 // whenever it changes. The page reloads itself when any overlay file changes.
 //
 // Layout edit mode (tray menu > Edit layout): the window becomes draggable,
-// with a resize handle in the bottom-right corner. The window name comes from
+// with a handle in the bottom-right corner to change its width. The window name comes from
 // the ?win= query parameter the app adds to each overlay window's URL.
+//
+// Each app window keeps the width you give it, and its height follows the
+// content (fitWindow), so overlays fit at any resolution and display scaling.
 //
 // In the app's windows (with ?win=) the content hides unless you are on track
 // (driving or watching cars) with the game in front, like TinyPedal. Menus,
@@ -25,6 +28,7 @@ function overlay(render) {
       document.body.classList.toggle("offline", !s.connected);
       if (inWindow) document.body.classList.toggle("offtrack", !s.show);
       try { mount(render(s)); } catch (err) { console.error(err); }
+      if (inWindow) fitWindow();
     });
     es.addEventListener("reload", () => location.reload());
     es.addEventListener("edit", (e) => {
@@ -39,6 +43,30 @@ function overlay(render) {
   };
   connect();
   setupLayoutEditing();
+  if (inWindow) {
+    addEventListener("resize", fitWindow);
+    document.fonts.ready.then(fitWindow);
+  }
+}
+
+// fitWindow sets the window's height to the content's, in CSS pixels; the
+// app converts them for the display's scaling. Room is left for the panel's
+// shadow. One request at a time, only when the height is off, and not twice
+// for the same height unless the window was resized since.
+let fitBusy = false, fitAsked = 0;
+addEventListener("resize", () => { fitAsked = 0; });
+async function fitWindow() {
+  const win = new URLSearchParams(location.search).get("win");
+  const root = document.getElementById("root");
+  if (!win || !root || fitBusy) return;
+  const h = Math.ceil(root.getBoundingClientRect().height) + 10;
+  if (h < 20 || Math.abs(h - innerHeight) < 2 || h === fitAsked) return; // 1 px: scaling rounding
+  fitBusy = true;
+  fitAsked = h;
+  try {
+    await fetch(`/api/window/fit?name=${encodeURIComponent(win)}&h=${h}`, { method: "POST" });
+  } catch {}
+  fitBusy = false;
 }
 
 function setupLayoutEditing() {
@@ -80,7 +108,8 @@ function setupLayoutEditing() {
     if (!mode) return;
     // screenX/Y stay correct while the window moves underneath the pointer.
     pending.dx += e.screenX - lastX;
-    pending.dy += e.screenY - lastY;
+    // The height follows the content, so the handle only changes the width.
+    if (mode === "move") pending.dy += e.screenY - lastY;
     lastX = e.screenX; lastY = e.screenY;
     requestAnimationFrame(flush);
   });
@@ -93,6 +122,12 @@ function setupLayoutEditing() {
 const fmt = {
   n: (v, d = 1) => (v == null || !isFinite(v) ? "–" : v.toFixed(d)),
   pct: (v, d = 0) => (v == null || !isFinite(v) ? "–" : (v * 100).toFixed(d) + "%"),
+  // Short durations: "46 s", or "1:05" from a minute on.
+  secs: (sec) => {
+    if (sec == null || !isFinite(sec) || sec < 0) return "–";
+    const r = Math.round(sec);
+    return r < 60 ? r + " s" : Math.floor(r / 60) + ":" + String(r % 60).padStart(2, "0");
+  },
   time: (sec) => {
     if (sec == null || !isFinite(sec) || sec < 0) return "–";
     const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = Math.floor(sec % 60);

@@ -61,11 +61,18 @@ type CarInfo struct {
 
 // ResourceInfo is the strategy result for one resource.
 type ResourceInfo struct {
-	Current  float64       `json:"current"`
-	Capacity float64       `json:"capacity"`
-	PerLap   float64       `json:"perLap"` // measured average, without margin
-	Samples  int           `json:"samples"`
-	Plan     strategy.Plan `json:"plan"`
+	Current  float64 `json:"current"`
+	Capacity float64 `json:"capacity"`
+	PerLap   float64 `json:"perLap"` // measured average, without margin
+	// LastLap is the use on the last completed lap, 0 when it can't be
+	// measured (a refuel, or the first lap seen). LastCounted says whether
+	// it went into the average (a pit lap doesn't).
+	LastLap     float64       `json:"lastLap"`
+	LastCounted bool          `json:"lastCounted"`
+	Samples     int           `json:"samples"`
+	Plan        strategy.Plan `json:"plan"`
+	// RefuelRate is the service rate the plan used (units per second).
+	RefuelRate float64 `json:"refuelRate"`
 
 	// FuelRatio (virtual energy only) is the pit-menu fuel ratio: liters of
 	// fuel per 100 % VE (0.68 = 68 L at 100 %). 0 until both fuel and VE use
@@ -90,21 +97,30 @@ type DamageInfo struct {
 	Tyre    float64    `json:"tyre"`    // least tread left; 0 if a tyre is flat or off
 	Overall float64    `json:"overall"` // lowest of aero, body, susp; 0 with a flat or lost wheel
 	Corners [4]float64 `json:"corners"` // per corner FL FR RL RR: worst of suspension and tyre state (-1 unknown)
+
+	// RepairTime is what repairing the damage adds to a stop, in seconds
+	// (the game's "fix all damage" time; repairs don't overlap refuelling).
+	// 0 when there is nothing to repair or the game hasn't said yet.
+	RepairTime float64 `json:"repairTime"`
 }
 
 // Engine is safe for concurrent use.
 type Engine struct {
-	mu       sync.Mutex
-	settings Settings
-	trackers map[int32]*lapTracker
-	session  sessionKey
-	lastET   float64
-	hasVE    bool          // the player's car uses virtual energy (seen in this session)
-	lastSnap *lmu.Snapshot // latest frame, for Debug
-	wear     lmu.Wearables
-	wearAt   time.Time
-	inFront  func(gameWindow uintptr) bool // nil: always in front
-	state    State
+	mu          sync.Mutex
+	settings    Settings
+	trackers    map[int32]*lapTracker
+	session     sessionKey
+	lastET      float64
+	hasVE       bool          // the player's car uses virtual energy (seen in this session)
+	lastSnap    *lmu.Snapshot // latest frame, for Debug
+	wear        lmu.Wearables
+	wearAt      time.Time
+	fillFuel    float64                       // pit crew refuel rates from the REST API (last known),
+	fillVE      float64                       // liters/s and VE/s; 0 until seen
+	fixAll      float64                       // seconds to repair all damage; 0 until seen
+	refuelFixed float64                       // seconds every refuel adds (nozzle in + out)
+	inFront     func(gameWindow uintptr) bool // nil: always in front
+	state       State
 }
 
 type sessionKey struct {
@@ -117,7 +133,8 @@ func New(s Settings) *Engine {
 	if s.SampleLaps <= 0 {
 		s.SampleLaps = 5
 	}
-	return &Engine{settings: s, trackers: map[int32]*lapTracker{}}
+	// LMU's fuel nozzle takes 1 s in and 1 s out, until the game says otherwise.
+	return &Engine{settings: s, trackers: map[int32]*lapTracker{}, refuelFixed: 2}
 }
 
 // Settings returns the current settings.
@@ -148,6 +165,35 @@ func (e *Engine) SetWearables(w lmu.Wearables) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.wear, e.wearAt = w, time.Now()
+	if w.FuelFillRate > 0 {
+		e.fillFuel = w.FuelFillRate
+	}
+	if w.VEFillRate > 0 {
+		e.fillVE = w.VEFillRate
+	}
+	if w.FixAllDamage > 0 {
+		e.fixAll = w.FixAllDamage
+	}
+	if w.FuelFillRate > 0 { // a real pit block: take its fixed time, even 0
+		e.refuelFixed = w.RefuelFixed
+	}
+}
+
+// defaultVEFillRate is LMU's virtual energy refuel rate: 0.4 s per 1 %.
+const defaultVEFillRate = 0.025
+
+// refuelRates returns the service rates for fuel (liters/s) and virtual
+// energy (share/s): the game's own when the REST API reported them, else
+// the refuelRate setting for fuel (0 = ignore) and 0.4 s per 1 % for VE.
+func (e *Engine) refuelRates() (fuel, ve float64) {
+	fuel, ve = e.settings.RefuelRate, defaultVEFillRate
+	if e.fillFuel > 0 {
+		fuel = e.fillFuel
+	}
+	if e.fillVE > 0 {
+		ve = e.fillVE
+	}
+	return fuel, ve
 }
 
 func (e *Engine) SetConnected(c bool) {
@@ -238,19 +284,25 @@ func (e *Engine) Process(s *lmu.Snapshot) {
 			wear = &e.wear
 		}
 		st.Damage.setIntegrity(wear)
+		if st.Damage.Overall >= 0 && st.Damage.Overall < 1 {
+			st.Damage.RepairTime = e.fixAll
+		}
 
 		race := e.race(&st, me, leader, int(s.MaxLaps))
 		t := e.trackers[me.ID]
 		if p.VirtualEnergy > 0 {
 			e.hasVE = true
 		}
+		fuelRate, veRate := e.refuelRates()
 		if e.hasVE {
 			// VE cars: virtual energy (a 0..1 fraction) is the limit and the
 			// pit menu sets it; fuel follows through the fuel ratio.
-			st.Energy = e.resource(race, &t.ve, p.VirtualEnergy, 1, int(me.TotalLaps), 0)
+			st.Energy = e.resource(race, &t.ve, p.VirtualEnergy, 1, int(me.TotalLaps), veRate)
 			st.Energy.FuelRatio = fuelRatio(&t.fuel, &t.ve, e.settings.SigmaK)
+			st.Energy.LastLap, st.Energy.LastCounted = t.lastUse(func(l LapRecord) float64 { return l.VE })
 		} else {
-			st.Fuel = e.resource(race, &t.fuel, p.Fuel, p.FuelCapacity, int(me.TotalLaps), 1)
+			st.Fuel = e.resource(race, &t.fuel, p.Fuel, p.FuelCapacity, int(me.TotalLaps), fuelRate)
+			st.Fuel.LastLap, st.Fuel.LastCounted = t.lastUse(func(l LapRecord) float64 { return l.Fuel })
 		}
 	}
 	e.state = st
@@ -292,11 +344,11 @@ func (e *Engine) race(st *State, me, leader *lmu.Vehicle, maxLaps int) strategy.
 	return r
 }
 
-// resource runs the plan for one resource. refuelScale converts the configured
-// liters/second into this resource's units (0 disables service time).
-func (e *Engine) resource(r strategy.Race, st *stats, cur, capacity float64, laps int, refuelScale float64) *ResourceInfo {
+// resource runs the plan for one resource. refuelRate is the pit crew's rate
+// in this resource's units per second (0 leaves out service time).
+func (e *Engine) resource(r strategy.Race, st *stats, cur, capacity float64, laps int, refuelRate float64) *ResourceInfo {
 	mean, sigma, ok := st.meanSigma(0.03)
-	info := &ResourceInfo{Current: cur, Capacity: capacity, PerLap: mean, Samples: len(st.vals)}
+	info := &ResourceInfo{Current: cur, Capacity: capacity, PerLap: mean, Samples: len(st.vals), RefuelRate: refuelRate}
 	if !ok {
 		return info
 	}
@@ -306,7 +358,8 @@ func (e *Engine) resource(r strategy.Race, st *stats, cur, capacity float64, lap
 		ReserveLaps: e.settings.ReserveLaps,
 		SigmaK:      e.settings.SigmaK,
 		PitLoss:     e.settings.PitLoss,
-		RefuelRate:  e.settings.RefuelRate * refuelScale,
+		RefuelFixed: e.refuelFixed,
+		RefuelRate:  refuelRate,
 	})
 	return info
 }

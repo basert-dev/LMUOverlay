@@ -22,7 +22,9 @@ go build -o bin/lmureplay.exe ./cmd/lmureplay
 
 Run it from the project folder, or set `overlayDir` in `config.json`. That file is created with defaults on first start.
 
-**Tray menu → Edit layout** turns the overlays blue: drag one to move it, drag the triangle in its bottom-right corner to resize it. Unticking Edit layout saves the positions to `config.json`.
+**Tray menu → Edit layout** turns the overlays blue: drag one to move it, drag the triangle in its bottom-right corner to change its width. Unticking Edit layout saves the positions to `config.json`.
+
+Each window's height follows its content, so overlays fit at any resolution and Windows display scaling. The layout stays put: outside Edit layout the app puts every window back at its saved position within 2 seconds when something moves it, for example Windows rearranging windows after a screen is connected. A window whose saved spot is on a screen that isn't there right now sits on the primary screen until that screen is back.
 
 ## Overlays
 
@@ -47,6 +49,7 @@ Integrity values, 100 = undamaged:
 - **Body** comes from the 8 dent zones in shared memory.
 - **Tyre** is the least tread left (wear, not damage; 0 with a flat or lost wheel).
 - The car shows each corner's suspension state (green / orange / red) and the overall damage: the lowest of Aero, Body and Susp, or 0 with a flat or lost wheel.
+- **repair +X** shows while the car is damaged: the time a repair adds to a stop (the game's "fix all damage" time from `pitStopTimes`). Repairs don't overlap refuelling, so compare it with the stop time in the fuel overlay.
 
 ## Fuel / virtual energy overlay
 
@@ -56,11 +59,13 @@ The overlay shows **pit-menu values**: the level you leave the pits with, becaus
 - **VE cars** (Hypercar, LMGT3): everything in % virtual energy, plus the **fuel ratio** to set in the pit menu: liters of fuel per 100 % VE (0.68 = 68 L at 100 %). It is fuel per lap (plus the `sigmaK` margin) divided by VE per lap, rounded up to 0.01, so fuel never runs out before VE. It is the same for any stop, because fuel and VE cover the same laps.
 
 - **Stop now**: the setting if you pit at the end of the current lap.
+- Under each label: the stop's expected length, the pit lane loss (`pitLoss`) plus refuelling that stop's amount at the game's rate. Repairs, tyres and a driver change come on top.
 - **Box L*n***: the setting if you pit at the end of lap *n*. This is the latest possible lap unless you set one: `POST /api/planned-lap?lap=N`, `?delta=1` / `?delta=-1`, or `?lap=0` for latest. A hotkey could call this later.
-- **⚑+1**: extra-lap risk. In a timed race, when the clock reaches zero the overall leader finishes their lap, and you finish when you next cross the line after that. If the leader crosses just after you, you drive one more lap. The model runs both cars' line-crossing schedules under pace scenarios (±`sigmaK`·σ) and plans for the worst case. ⚑+1 means that worst case includes a lap more than the expected case. The pit targets then show two values: the big one for the expected finish (risky), and **⚑+1 X** that also covers the extra lap.
+- **⚑+1**: extra-lap risk. In a timed race, when the clock reaches zero the overall leader finishes their lap, and you finish when you next cross the line after that. If the leader crosses just after you, you drive one more lap. The model runs both cars' line-crossing schedules under pace scenarios (±`sigmaK`·σ) and plans for the worst case. ⚑+1 means that worst case includes a lap more than the expected case. The pit targets then show two values: the big one also covers the extra lap (take it by default), and the small **risky X** only covers the expected finish. It saves a second or two in the pits, but if the extra lap happens you have to save a lap's worth over the stint.
 - An orange value with **short X** means the tank can't hold enough to reach the flag from that stop: save that much, or stop again.
+- **Use**: average use per lap (over the counted laps, their number in brackets) and the last lap's use. A last lap that wasn't counted (a pit lap) is dimmed; after a refuel it shows "–".
 - **Save/lap +1 / +2 / +3**: how much less to use per lap, from now until the stop, to pit 1, 2 or 3 laps later than the window closes (e.g. 1 % short with 5 laps to go = 0.2 % per lap). It is measured against the per-lap use with the safety margin. Green is a saving up to 5 % of normal use, orange up to 12 %, red above that. When a saving would get you to the flag, it shows "no stop" instead (arriving with the reserve).
-- The footer shows consumption per lap (with the number of sampled laps), the single-stop pit window, and the time left.
+- The footer shows the single-stop pit window and the time left.
 
 Consumption and pace are averaged over the last `sampleLaps` clean laps. Laps with a pit visit or a refuel are skipped, and so is the first, partial lap. Yellows don't matter: LMU has no full course yellow and nobody slows down for a local yellow. Settings are under `strategy` in `config.json`:
 
@@ -68,8 +73,8 @@ Consumption and pace are averaged over the last `sampleLaps` clean laps. Laps wi
 |---|---|
 | `reserveLaps` | laps of margin at the flag |
 | `sigmaK` | std devs added to consumption and to the pace scenarios |
-| `pitLoss` | seconds lost driving through the pit lane (can remove a lap from your race) |
-| `refuelRate` | liters per second, to include service time (0 = ignore) |
+| `pitLoss` | seconds lost driving through the pit lane, on top of the refuel time (both can remove a lap from your race) |
+| `refuelRate` | liters per second for refuel service time, only used until the game reports its own rate (0 = ignore). The game's rates come from its REST API; VE cars fall back to 0.4 s per 1 % |
 | `leaderPitLoss` | seconds the leader still loses in the pits before the flag, if known |
 
 ## Debugging the numbers

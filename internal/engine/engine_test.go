@@ -90,6 +90,29 @@ func TestEngine_VECar_FuelRatio(t *testing.T) {
 	if st.Energy == nil || st.Energy.Samples < 3 {
 		t.Fatalf("expected VE samples, got %+v", st.Energy)
 	}
+	if math.Abs(st.Energy.LastLap-0.03) > 1e-6 || !st.Energy.LastCounted {
+		t.Errorf("last lap = %v (counted %v), want 0.03 counted", st.Energy.LastLap, st.Energy.LastCounted)
+	}
+	// Service time: 0.4 s per 1 % VE until the game reports its own rate.
+	if st.Energy.RefuelRate != 0.025 {
+		t.Errorf("VE refuel rate = %v, want the default 0.025", st.Energy.RefuelRate)
+	}
+	e.SetWearables(lmu.Wearables{Suspension: [4]float64{}, VEFillRate: 0.05, FuelFillRate: 3.4})
+	e.Process(e.lastSnap)
+	if r := e.State().Energy.RefuelRate; r != 0.05 {
+		t.Errorf("VE refuel rate after REST = %v, want 0.05", r)
+	}
+	// Repair time shows only while the car is damaged.
+	e.SetWearables(lmu.Wearables{FixAllDamage: 30})
+	e.Process(e.lastSnap)
+	if r := e.State().Damage.RepairTime; r != 0 {
+		t.Errorf("undamaged: repair time %v, want 0", r)
+	}
+	e.SetWearables(lmu.Wearables{FixAllDamage: 30, Aero: 0.2})
+	e.Process(e.lastSnap)
+	if r := e.State().Damage.RepairTime; r != 30 {
+		t.Errorf("damaged aero: repair time %v, want 30", r)
+	}
 	// 2.0 / 0.03 / 100 = 0.6667 -> rounded up to 0.67 (constant use: sigma 0).
 	if st.Energy.FuelRatio != 0.67 {
 		t.Errorf("fuel ratio = %v, want 0.67", st.Energy.FuelRatio)
@@ -110,6 +133,24 @@ func TestFuelRatio_RoundsUpAndAddsMargin(t *testing.T) {
 	}
 	if r := fuelRatio(&stats{n: 5}, ve, 1); r != 0 {
 		t.Errorf("ratio without fuel samples = %v, want 0", r)
+	}
+}
+
+// The ratio always rounds up to the next 0.01, never to the nearest: 0.692
+// must be 0.70, or fuel runs out before VE. Exact steps stay as they are.
+func TestFuelRatio_AlwaysRoundsUp(t *testing.T) {
+	for _, c := range []struct{ raw, want float64 }{
+		{0.692, 0.70}, {0.6901, 0.70}, {0.699, 0.70}, {0.69, 0.69}, {0.70, 0.70}, {0.7001, 0.71}, {0.68, 0.68},
+	} {
+		// Two identical laps: sigma 0, so the ratio is fuel / VE / 100.
+		fuel, ve := &stats{n: 5}, &stats{n: 5}
+		for range 2 {
+			fuel.add(c.raw * 3.5)
+			ve.add(0.035)
+		}
+		if r := fuelRatio(fuel, ve, 1); r != c.want {
+			t.Errorf("raw ratio %v -> %v, want %v", c.raw, r, c.want)
+		}
 	}
 }
 

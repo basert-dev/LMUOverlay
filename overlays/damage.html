@@ -18,6 +18,7 @@
   .wheel.rl { left: 5px; bottom: 8px; } .wheel.rr { right: 5px; bottom: 8px; }
   .wheel.ok { background: var(--ok); } .wheel.warn { background: var(--warn); } .wheel.bad { background: var(--bad); }
   .info { margin-top: 6px; font-size: 12px; }
+  .info .repair { color: var(--fg); font-weight: 600; }
 </style>
 </head>
 <body>
@@ -57,10 +58,12 @@ function Wheel(corner, value) {
   return html`<div class="wheel ${corner} ${status}"></div>`;
 }
 
-// Flat or lost wheels, parts off, overheating, recent impact.
+// Repair time while damaged, then flat or lost wheels, parts off,
+// overheating, recent impact.
 function Warnings(d) {
   const corners = ["FL", "FR", "RL", "RR"];
   const items = [
+    d.repairTime > 0 && html`<span class="repair">repair +${fmt.secs(d.repairTime)}</span>`,
     ...d.wheels.map((w, i) =>
       w.detached ? html`<span class="bad">${corners[i]} wheel off</span>`
       : w.flat ? html`<span class="bad">${corners[i]} flat</span>`

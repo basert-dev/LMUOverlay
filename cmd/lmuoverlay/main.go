@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -178,14 +179,37 @@ func runWindows(ctx context.Context, cancel context.CancelFunc, cfgPath string, 
 	}
 	srv.SetWindowControl(byName)
 	var editing atomic.Bool
+	// layoutMu orders the layout guard against edit mode saving positions.
+	var layoutMu sync.Mutex
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		for _, x := range wins {
+			placeWindow(app, x.w, x.cfg.X, x.cfg.Y)
 			go initClickThrough(x.w, editing.Load)
 		}
+		// Windows moves windows around when a screen is connected or removed,
+		// on resume, and so on. Outside edit mode, put them back every 2 s.
+		go func() {
+			t := time.NewTicker(2 * time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+				}
+				layoutMu.Lock()
+				if !editing.Load() {
+					for _, x := range wins {
+						placeWindow(app, x.w, x.cfg.X, x.cfg.Y)
+					}
+				}
+				layoutMu.Unlock()
+			}
+		}()
 	})
 
 	setEdit := func(on bool) {
-		editing.Store(on)
+		layoutMu.Lock()
 		for _, x := range wins {
 			setClickThrough(x.w, !on)
 			if !on {
@@ -193,6 +217,8 @@ func runWindows(ctx context.Context, cancel context.CancelFunc, cfgPath string, 
 				x.cfg.Width, x.cfg.Height = x.w.Size()
 			}
 		}
+		editing.Store(on)
+		layoutMu.Unlock()
 		srv.SetEditing(on)
 		if !on {
 			cfg.Strategy = mergePlanned(cfg.Strategy)
@@ -286,13 +312,22 @@ func appRoot() string {
 }
 
 // windowControl lets overlay pages move and resize their own windows in
-// layout edit mode (see server.WindowControl).
+// layout edit mode, and fit their height to the content at any time (see
+// server.WindowControl).
 type windowControl map[string]*application.WebviewWindow
 
 func (wc windowControl) Move(name string, dx, dy int) {
 	if w := wc[name]; w != nil {
 		x, y := w.Position()
 		w.SetPosition(x+dx, y+dy)
+	}
+}
+
+func (wc windowControl) FitHeight(name string, h int) {
+	if w := wc[name]; w != nil {
+		if width, height := w.Size(); height != h {
+			w.SetSize(width, h)
+		}
 	}
 }
 

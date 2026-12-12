@@ -7,6 +7,7 @@
 <style>
   .rows { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; align-items: baseline; margin-top: 4px; }
   .label { font-size: 12px; color: var(--dim); white-space: nowrap; }
+  .stoptime { font-size: 11px; }
   .big { font-size: 26px; font-weight: 600; text-align: right; }
   .sub { font-size: 12px; color: var(--dim); text-align: right; white-space: nowrap; display: flex; flex-direction: column; }
   .foot { margin-top: 6px; font-size: 12px; display: flex; justify-content: space-between; gap: 8px; }
@@ -54,8 +55,10 @@ overlay((s) => {
           <div class="rows">
             ${StopRow(`Box L${p.planned.atLap}`, p.planned, p.finish.extraLapRisk, amount, ve)}
             ${StopRow("Stop now", p.now, p.finish.extraLapRisk, amount, ve)}
-          </div>
-          ${Savings(p, amount)}`}
+          </div>`}
+
+      ${r.samples > 0 && Usage(r, amount)}
+      ${r.samples > 0 && !p.noStopNeeded && Savings(p, amount)}
 
       ${ve && html`
         <div class="ratio">
@@ -64,7 +67,6 @@ overlay((s) => {
         </div>`}
 
       <div class="foot dim">
-        <span>${amount(r.perLap, 2)}/lap (${r.samples})</span>
         <span>${PitWindow(p)}</span>
         <span>${s.timed && fmt.time(s.timeLeft)}</span>
       </div>
@@ -80,24 +82,40 @@ function LapsToGo(f) {
   </span>`;
 }
 
-// One pit target. With an extra-lap risk the big number is the risky target
-// (expected finish) and "⚑+1" shows the target that also covers the extra
-// lap. Red if you can't get there, orange (with the shortfall) if the tank
-// can't hold enough to reach the flag.
+// One pit target, with the stop's expected length (pit lane plus refuelling)
+// under its label. The big number always covers the worst case, including
+// the extra lap when ⚑+1 shows. With that risk, "risky" shows the smaller
+// target for the expected finish. Red if you can't get there, orange (with
+// the shortfall) if the tank can't hold enough to reach the flag.
 function StopRow(label, stop, extraLap, amount, ve) {
   const decimals = ve ? 0 : 1;
-  const main = extraLap ? stop.risky : stop.target;
-  const mainCapped = extraLap ? stop.riskyCapped : stop.capped;
-  const status = !stop.reachable ? "bad" : mainCapped ? "warn" : "";
-  // Both capped at a full tank: the +1 value would just repeat the big number.
-  const showExtra = extraLap && amount(stop.target, decimals) !== amount(main, decimals);
+  const status = !stop.reachable ? "bad" : stop.capped ? "warn" : "";
+  // Both capped at a full tank: the risky value would just repeat the big number.
+  const showRisky = extraLap && amount(stop.risky, decimals) !== amount(stop.target, decimals);
   return html`
-    <div class="label">${label}</div>
-    <div class="big ${status}">${amount(main, decimals)}</div>
+    <div class="label">${label}<div class="stoptime">${fmt.secs(stop.stopTime)} stop</div></div>
+    <div class="big ${status}">${amount(stop.target, decimals)}</div>
     <div class="sub">
       ${!stop.reachable && html`<span class="bad">can't reach</span>`}
-      ${stop.reachable && showExtra && html`<span class="risk">⚑+1 ${amount(stop.target, decimals)}</span>`}
+      ${stop.reachable && showRisky && html`<span>risky ${amount(stop.risky, decimals)}</span>`}
       ${stop.reachable && stop.capped && html`<span class="warn">short ${amount(stop.shortfall)}</span>`}
+    </div>`;
+}
+
+// Use per lap: the average of the counted laps (how many in brackets) and
+// the last lap. A last lap that wasn't counted (pits) is dimmed.
+function Usage(r, amount) {
+  return html`
+    <div class="extend">
+      <span class="label">Use</span>
+      <div class="cell">
+        <span class="lap">avg (${r.samples})</span>
+        <span class="save">${amount(r.perLap, 2)}</span>
+      </div>
+      <div class="cell">
+        <span class="lap">last</span>
+        <span class="save ${!r.lastCounted && "dim"}">${r.lastLap > 0 ? amount(r.lastLap, 2) : "–"}</span>
+      </div>
     </div>`;
 }
 

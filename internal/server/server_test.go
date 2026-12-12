@@ -34,6 +34,36 @@ func (f *fakeWindows) Resize(name string, dw, dh int) {
 	f.ops = append(f.ops, "resize "+name+" "+strconv.Itoa(dw)+" "+strconv.Itoa(dh))
 }
 
+func (f *fakeWindows) FitHeight(name string, h int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ops = append(f.ops, "fit "+name+" "+strconv.Itoa(h))
+}
+
+// Fitting the height to the content works outside edit mode too.
+func TestWindowFit_AnyTime(t *testing.T) {
+	s := New(engine.New(engine.DefaultSettings()), t.TempDir(), 20)
+	fw := &fakeWindows{}
+	s.SetWindowControl(fw)
+	h := s.Handler()
+	post := func(url string) int {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, url, nil))
+		return rec.Code
+	}
+	if code := post("/api/window/fit?name=fuel&h=218"); code != http.StatusNoContent {
+		t.Fatalf("fit: got %d", code)
+	}
+	for _, bad := range []string{"/api/window/fit?name=fuel&h=5", "/api/window/fit?name=fuel", "/api/window/fit?h=200"} {
+		if code := post(bad); code != http.StatusBadRequest {
+			t.Errorf("%s: got %d, want 400", bad, code)
+		}
+	}
+	if strings.Join(fw.ops, "|") != "fit fuel 218" {
+		t.Fatalf("ops = %v", fw.ops)
+	}
+}
+
 func TestWindowOps_OnlyInEditMode(t *testing.T) {
 	s := New(engine.New(engine.DefaultSettings()), t.TempDir(), 20)
 	fw := &fakeWindows{}

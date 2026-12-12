@@ -78,7 +78,7 @@ func Run(ctx context.Context, onFrame func(*lmu.Snapshot)) {
 func RunWear(ctx context.Context, onWear func(lmu.Wearables)) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
-	w := lmu.Wearables{Tires: [4]float64{1, 1, 1, 1}}
+	w := lmu.Wearables{Tires: [4]float64{1, 1, 1, 1}, FuelFillRate: 3.4, VEFillRate: 0.025, FixAllDamage: 30}
 	for {
 		select {
 		case <-ctx.Done():

@@ -218,3 +218,27 @@ func TestCompute_RiskyTarget(t *testing.T) {
 		}
 	}
 }
+
+// A stop's time is the pit lane plus refuelling what the crew puts in.
+func TestCompute_StopTime(t *testing.T) {
+	// 20 laps of 100 s to go, 10 L/lap, 60 L in a 100 L tank, 4 L/s.
+	r := Race{Timed: true, TimeLeft: 2000, Leader: Car{LapFrac: 0, Pace: 100}, Me: Car{LapFrac: 0, Pace: 100}, MeIsLeader: true}
+	res := Resource{Current: 60, Capacity: 100, PerLap: 10}
+	p := Compute(r, res, 5, 0, Params{PitLoss: 30, RefuelRate: 4})
+	// Stop now: 50 L in (to a full tank) = 12.5 s + 30 s.
+	if !near(p.Now.StopTime, 42.5) {
+		t.Errorf("stop now = %v s, want 42.5", p.Now.StopTime)
+	}
+	// Latest stop arrives empty and fills 100 L = 25 s + 30 s.
+	if !near(p.Planned.StopTime, 55) {
+		t.Errorf("planned stop = %v s, want 55", p.Planned.StopTime)
+	}
+	// Without a refuel rate only the pit lane counts.
+	if q := Compute(r, res, 5, 0, Params{PitLoss: 30}); !near(q.Now.StopTime, 30) {
+		t.Errorf("no rate: %v s, want 30", q.Now.StopTime)
+	}
+	// The nozzle going in and out adds a fixed time to every refuel.
+	if q := Compute(r, res, 5, 0, Params{PitLoss: 30, RefuelRate: 4, RefuelFixed: 2}); !near(q.Now.StopTime, 44.5) {
+		t.Errorf("with fixed refuel time: %v s, want 44.5", q.Now.StopTime)
+	}
+}

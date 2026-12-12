@@ -68,6 +68,20 @@ type LapRecord struct {
 
 const lapLogLen = 30
 
+// lastUse returns what the last completed lap used (use picks fuel or VE),
+// and whether that lap was counted. 0 when there is no lap yet, or the use
+// isn't meaningful: a refuel, or a first lap only partly seen.
+func (t *lapTracker) lastUse(use func(LapRecord) float64) (float64, bool) {
+	if len(t.log) == 0 {
+		return 0, false
+	}
+	l := t.log[len(t.log)-1]
+	if l.Skipped == "refuel" || l.Skipped == "first lap" || use(l) <= 0 {
+		return 0, false
+	}
+	return use(l), l.Counted
+}
+
 func newLapTracker(window int) *lapTracker {
 	return &lapTracker{
 		lastLaps: -1,

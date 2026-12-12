@@ -37,8 +37,8 @@ func Default() Config {
 		Hz:         20,
 		Strategy:   engine.DefaultSettings(),
 		Windows: []Window{
-			{Name: "fuel", Page: "fuel.html", Enabled: true, X: 40, Y: 400, Width: 340, Height: 190},
-			{Name: "damage", Page: "damage.html", Enabled: true, X: 40, Y: 610, Width: 220, Height: 200},
+			{Name: "fuel", Page: "fuel.html", Enabled: true, X: 40, Y: 400, Width: 340, Height: 225},
+			{Name: "damage", Page: "damage.html", Enabled: true, X: 40, Y: 640, Width: 220, Height: 200},
 		},
 	}
 }

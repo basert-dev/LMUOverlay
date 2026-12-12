@@ -1,5 +1,11 @@
 // Shared overlay runtime. An overlay page includes this file and calls
-//   overlay(state => { ...update the DOM... })
+//   overlay(state => html`<div class="panel">...</div>`)
+// The callback returns the whole overlay as an html`` template on every
+// update; it is drawn into <div id="root"> (created if missing). Values in
+// ${...} are escaped; nested html`` templates, arrays of them, and
+// false/null/undefined (draws nothing) are allowed, so conditions read as
+// ${ok && html`...`} and lists as ${items.map(i => html`...`)}.
+// A callback that returns nothing may update the DOM itself instead.
 // The callback receives the engine state (see internal/engine/engine.go, State)
 // whenever it changes. The page reloads itself when any overlay file changes.
 //
@@ -18,7 +24,7 @@ function overlay(render) {
       const s = JSON.parse(e.data);
       document.body.classList.toggle("offline", !s.connected);
       if (inWindow) document.body.classList.toggle("offtrack", !s.show);
-      try { render(s); } catch (err) { console.error(err); }
+      try { mount(render(s)); } catch (err) { console.error(err); }
     });
     es.addEventListener("reload", () => location.reload());
     es.addEventListener("edit", (e) => {
@@ -95,3 +101,34 @@ const fmt = {
 };
 
 const $ = (sel) => document.querySelector(sel);
+
+// html`` templates: see the top of this file.
+class Html {
+  constructor(text) { this.text = text; }
+}
+
+function html(strings, ...values) {
+  let out = strings[0];
+  values.forEach((v, i) => { out += htmlValue(v) + strings[i + 1]; });
+  return new Html(out);
+}
+
+function htmlValue(v) {
+  if (v == null || v === false) return "";
+  if (v instanceof Html) return v.text;
+  if (Array.isArray(v)) return v.map(htmlValue).join("");
+  return String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+// Draw a template into #root, only when it changed.
+let lastHTML = null;
+function mount(out) {
+  if (!(out instanceof Html) || out.text === lastHTML) return;
+  let root = document.getElementById("root");
+  if (!root) {
+    root = document.createElement("div");
+    root.id = "root";
+    document.body.prepend(root);
+  }
+  root.innerHTML = lastHTML = out.text;
+}

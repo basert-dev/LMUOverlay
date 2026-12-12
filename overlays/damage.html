@@ -18,64 +18,79 @@
   .wheel.rl { left: 5px; bottom: 8px; } .wheel.rr { right: 5px; bottom: 8px; }
   .wheel.ok { background: var(--ok); } .wheel.warn { background: var(--warn); } .wheel.bad { background: var(--bad); }
   .info { margin-top: 6px; font-size: 12px; }
-  .info:empty { display: none; }
 </style>
 </head>
 <body>
-<div class="panel">
-  <div class="wrap">
-    <div class="rows">
-      <span class="k">Aero</span><span class="v" id="aero"></span>
-      <span class="k">Body</span><span class="v" id="body"></span>
-      <span class="k">Susp</span><span class="v" id="susp"></span>
-      <span class="k">Tyre</span><span class="v" id="tyre"></span>
-    </div>
-    <div class="car">
-      <div class="wheel fl"></div><div class="wheel fr"></div>
-      <div class="wheel rl"></div><div class="wheel rr"></div>
-      <span class="overall" id="overall"></span>
-    </div>
-  </div>
-  <div class="info dim" id="info"></div>
-</div>
+<div id="root"></div>
 <script src="lib/overlay.js"></script>
 <script>
-// Integrity 1 = undamaged. -1 = unknown (the game's REST API isn't answering).
-const level = (v) => v < 0 ? "" : v >= 0.95 ? "ok" : v >= 0.6 ? "warn" : "bad";
-// Round to nearest (one light dent = 15/16 = 93.75 -> 94), but only show 100
-// when there is no damage at all, so a small hit never reads as 100.
-const num = (v) => v < 0 ? "–" : v >= 1 - 1e-9 ? 100 : Math.min(Math.round(v * 100), 99);
-
+// Integrity values: 1 = undamaged, -1 = unknown (the game's REST API isn't answering).
 overlay((s) => {
   const d = s.damage;
-  if (!d) return;
-  for (const k of ["aero", "body", "susp"]) {
-    const el = $("#" + k);
-    el.textContent = num(d[k]);
-    el.className = "v " + (d[k] >= 0.95 ? "" : level(d[k]));
-  }
-  // Tyre is tread left: wear, so only colour it when it's getting low.
-  const t = $("#tyre");
-  t.textContent = num(d.tyre);
-  t.className = "v " + (d.tyre < 0.25 ? "bad" : d.tyre < 0.5 ? "warn" : "");
-
-  $("#overall").textContent = num(d.overall) + "%";
-  $("#overall").className = "overall " + (d.overall >= 0.95 ? "" : level(d.overall));
-  ["fl", "fr", "rl", "rr"].forEach((c, i) => {
-    document.querySelector(".wheel." + c).className = "wheel " + c + " " + level(d.corners[i]);
-  });
-
-  const parts = [];
-  d.wheels.forEach((w, i) => {
-    const n = ["FL", "FR", "RL", "RR"][i];
-    if (w.detached) parts.push(`<span class="bad">${n} wheel off</span>`);
-    else if (w.flat) parts.push(`<span class="bad">${n} flat</span>`);
-  });
-  if (d.detached) parts.push(`<span class="bad">parts off</span>`);
-  if (d.overheating) parts.push(`<span class="warn">overheating</span>`);
-  if (d.lastImpactAgo >= 0 && d.lastImpactAgo < 30) parts.push(`impact ${fmt.n(d.lastImpactAgo, 0)}s ago`);
-  $("#info").innerHTML = parts.join(" · ");
+  if (!d) return html``;
+  return html`
+    <div class="panel">
+      <div class="wrap">
+        <div class="rows">
+          ${Row("Aero", d.aero, damageStatus(d.aero))}
+          ${Row("Body", d.body, damageStatus(d.body))}
+          ${Row("Susp", d.susp, damageStatus(d.susp))}
+          ${Row("Tyre", d.tyre, treadStatus(d.tyre))}
+        </div>
+        <div class="car">
+          ${Wheel("fl", d.corners[0])}${Wheel("fr", d.corners[1])}
+          ${Wheel("rl", d.corners[2])}${Wheel("rr", d.corners[3])}
+          <span class="overall ${damageStatus(d.overall)}">${percent(d.overall)}%</span>
+        </div>
+      </div>
+      ${Warnings(d)}
+    </div>`;
 });
+
+function Row(label, value, status) {
+  return html`<span class="k">${label}</span><span class="v ${status}">${percent(value)}</span>`;
+}
+
+// A corner of the car: green when fine, grey when unknown.
+function Wheel(corner, value) {
+  const status = value < 0 ? "" : damageStatus(value) || "ok";
+  return html`<div class="wheel ${corner} ${status}"></div>`;
+}
+
+// Flat or lost wheels, parts off, overheating, recent impact.
+function Warnings(d) {
+  const corners = ["FL", "FR", "RL", "RR"];
+  const items = [
+    ...d.wheels.map((w, i) =>
+      w.detached ? html`<span class="bad">${corners[i]} wheel off</span>`
+      : w.flat ? html`<span class="bad">${corners[i]} flat</span>`
+      : null),
+    d.detached && html`<span class="bad">parts off</span>`,
+    d.overheating && html`<span class="warn">overheating</span>`,
+    d.lastImpactAgo >= 0 && d.lastImpactAgo < 30 && html`<span>impact ${fmt.n(d.lastImpactAgo, 0)}s ago</span>`,
+  ].filter(Boolean);
+  if (!items.length) return "";
+  return html`<div class="info dim">${items.map((item, i) => html`${i > 0 && " · "}${item}`)}</div>`;
+}
+
+// Round to nearest (one light dent = 15/16 = 93.75 -> 94), but only show 100
+// when there is no damage at all, so a small hit never reads as 100.
+function percent(v) {
+  if (v < 0) return "–";
+  if (v >= 1 - 1e-9) return "100";
+  return String(Math.min(Math.round(v * 100), 99));
+}
+
+// Damage values stay white while nearly undamaged, then turn orange and red.
+function damageStatus(v) {
+  if (v < 0 || v >= 0.95) return "";
+  return v >= 0.6 ? "warn" : "bad";
+}
+
+// Tyre is tread left (normal wear), so it's only coloured when it gets low.
+function treadStatus(v) {
+  return v < 0.25 ? "bad" : v < 0.5 ? "warn" : "";
+}
 </script>
 </body>
 </html>

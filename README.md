@@ -26,7 +26,7 @@ Run it from the project folder, or set `overlayDir` in `config.json`. That file 
 
 Overlays are plain HTML files in `overlays/`. **Editing or adding one needs no rebuild**: the app watches the folder and open overlays reload themselves. To add an overlay:
 
-1. Create `overlays/myoverlay.html`, include `lib/overlay.css` and `lib/overlay.js`, and call `overlay(state => …)`.
+1. Create `overlays/myoverlay.html`, include `lib/overlay.css` and `lib/overlay.js`, and call ``overlay(state => html`…`)``. The callback returns the whole overlay as a template on every update, built from plain functions that take data and return ``html`…` `` (see `fuel.html`). Values are escaped; ``${cond && html`…`}`` and `${list.map(…)}` work.
 2. Add a window entry for it to `config.json`, then restart. Or open it in a browser right away.
 
 `overlays/index.html` shows the raw state JSON that overlays receive.

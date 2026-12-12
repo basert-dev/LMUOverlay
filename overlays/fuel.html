@@ -21,69 +21,99 @@
 </style>
 </head>
 <body>
-<div class="panel">
-  <div class="title"><span id="title">Fuel</span><span id="laps"></span></div>
-  <div id="content"></div>
-  <div id="extend"></div>
-  <div id="ratio"></div>
-  <div class="foot dim" id="foot"></div>
-</div>
+<div id="root"></div>
 <script src="lib/overlay.js"></script>
 <script>
-// Pit-menu values: the level you LEAVE the pits with.
-//  - VE cars (Hypercar, LMGT3): everything in % virtual energy, plus the fuel
-//    ratio to set (liters per 100 % VE).
-//  - Fuel-only cars: everything in liters.
+// Pit-menu values: the level you LEAVE the pits with. VE cars (Hypercar,
+// LMGT3) show everything in % virtual energy plus the fuel ratio; fuel-only
+// cars show liters.
 overlay((s) => {
   const ve = !!s.energy;
   const r = ve ? s.energy : s.fuel;
-  $("#title").textContent = ve ? "Virtual energy" : "Fuel";
-  if (!r) { $("#content").innerHTML = `<div class="msg dim">waiting for car…</div>`; $("#extend").innerHTML = ""; $("#ratio").innerHTML = ""; $("#foot").innerHTML = ""; return; }
+  const amount = (v, decimals) => ve ? fmt.pct(v, decimals) : fmt.n(v, decimals ?? 1) + " L";
 
-  const amount = (v, d) => ve ? fmt.pct(v, d) : fmt.n(v, d ?? 1) + " L";
+  if (!r) return html`
+    <div class="panel">
+      <div class="title"><span>${ve ? "Virtual energy" : "Fuel"}</span></div>
+      <div class="msg dim">waiting for car…</div>
+    </div>`;
+
   const p = r.plan;
-  const f = p.finish || {};
-  $("#laps").innerHTML = f.expected
-    ? `${fmt.n(f.safe, 1)} laps to go` + (f.extraLapRisk ? ` <span class="risk">⚑+1</span>` : "")
-    : "";
+  return html`
+    <div class="panel">
+      <div class="title">
+        <span>${ve ? "Virtual energy" : "Fuel"}</span>
+        ${LapsToGo(p.finish)}
+      </div>
 
-  let html;
-  if (r.samples === 0) {
-    html = `<div class="msg dim">measuring… complete a clean green lap</div>`;
-  } else if (p.noStopNeeded) {
-    html = `<div class="msg ok">No stop needed · ${amount(r.current - p.needTotal)} spare</div>`;
-  } else {
-    const row = (label, st) => {
-      let cls = "", note = "";
-      if (!st.reachable) { cls = "bad"; note = "can't reach"; }
-      else if (st.capped) { cls = "warn"; note = `short ${amount(st.shortfall)}`; }
-      return `<div class="label">${label}</div><div class="big ${cls}">${amount(st.target, ve ? 0 : 1)}</div><div class="sub ${cls}">${note}</div>`;
-    };
-    html = `<div class="rows">${row("Box L" + p.planned.atLap, p.planned)}${row("Stop now", p.now)}</div>`;
-  }
-  $("#content").innerHTML = html;
-  $("#extend").innerHTML = extendHTML(p, amount);
+      ${r.samples === 0
+        ? html`<div class="msg dim">measuring… complete a clean green lap</div>`
+        : p.noStopNeeded
+        ? html`<div class="msg ok">No stop needed · ${amount(r.current - p.needTotal)} spare</div>`
+        : html`
+          <div class="rows">
+            ${StopRow(`Box L${p.planned.atLap}`, p.planned, amount, ve)}
+            ${StopRow("Stop now", p.now, amount, ve)}
+          </div>
+          ${Savings(p, amount)}`}
 
-  // Fuel ratio for VE cars: one value, valid for any stop.
-  $("#ratio").innerHTML = ve
-    ? `<div class="ratio"><span class="label">Fuel ratio</span><span class="big">${r.fuelRatio ? r.fuelRatio.toFixed(2) : "–"}</span></div>`
-    : "";
+      ${ve && html`
+        <div class="ratio">
+          <span class="label">Fuel ratio</span>
+          <span class="big">${r.fuelRatio ? r.fuelRatio.toFixed(2) : "–"}</span>
+        </div>`}
 
-  const win = p.windowOpen ? (p.twoStops ? `<span class="warn">2 stops</span>` : `window L${p.windowOpen}–L${p.windowClose}`) : "";
-  $("#foot").innerHTML = `<span>${amount(r.perLap, 2)}/lap (${r.samples})</span><span>${win}</span><span>${s.timed ? fmt.time(s.timeLeft) : ""}</span>`;
+      <div class="foot dim">
+        <span>${amount(r.perLap, 2)}/lap (${r.samples})</span>
+        <span>${PitWindow(p)}</span>
+        <span>${s.timed && fmt.time(s.timeLeft)}</span>
+      </div>
+    </div>`;
 });
 
-// Saving per lap to stretch the stint by 1-3 laps, spread over every lap until
-// that stop. Colour by how big the saving is compared with normal use.
-function extendHTML(p, amount) {
+// "33.7 laps to go", with ⚑+1 when the leader may give you an extra lap.
+function LapsToGo(f) {
+  if (!f || !f.expected) return "";
+  return html`<span>
+    ${fmt.n(f.safe, 1)} laps to go
+    ${f.extraLapRisk && html`<span class="risk">⚑+1</span>`}
+  </span>`;
+}
+
+// One pit target: red if you can't get there, orange (with the shortfall)
+// if the tank can't hold enough to reach the flag.
+function StopRow(label, stop, amount, ve) {
+  const status = !stop.reachable ? "bad" : stop.capped ? "warn" : "";
+  const note = !stop.reachable ? "can't reach" : stop.capped ? `short ${amount(stop.shortfall)}` : "";
+  return html`
+    <div class="label">${label}</div>
+    <div class="big ${status}">${amount(stop.target, ve ? 0 : 1)}</div>
+    <div class="sub ${status}">${note}</div>`;
+}
+
+// Saving per lap to pit 1-3 laps later. Colour by size compared with normal
+// use: up to 5 % green, up to 12 % orange, more red.
+function Savings(p, amount) {
   if (!p.extend || !p.extend.length) return "";
-  const cells = p.extend.map((e) => {
-    const frac = p.perLapUsed > 0 ? e.savePerLap / p.perLapUsed : 1;
-    const cls = frac <= 0.05 ? "ok" : frac <= 0.12 ? "warn" : "bad";
-    const where = e.reachesFlag ? "no stop" : "L" + e.atLap;
-    return `<div class="cell"><span class="lap">${e.laps} ${where}</span><span class="save ${cls}">${amount(e.savePerLap, 2)}</span></div>`;
-  }).join("");
-  return `<div class="extend"><span class="label">Save</span>${cells}</div>`;
+  return html`
+    <div class="extend">
+      <span class="label">Save</span>
+      ${p.extend.map((e) => {
+        const share = p.perLapUsed > 0 ? e.savePerLap / p.perLapUsed : 1;
+        const status = share <= 0.05 ? "ok" : share <= 0.12 ? "warn" : "bad";
+        return html`
+          <div class="cell">
+            <span class="lap">${e.laps} ${e.reachesFlag ? "no stop" : "L" + e.atLap}</span>
+            <span class="save ${status}">${amount(e.savePerLap, 2)}</span>
+          </div>`;
+      })}
+    </div>`;
+}
+
+function PitWindow(p) {
+  if (!p.windowOpen) return "";
+  if (p.twoStops) return html`<span class="warn">2 stops</span>`;
+  return `window L${p.windowOpen}–L${p.windowClose}`;
 }
 </script>
 </body>

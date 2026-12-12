@@ -30,6 +30,12 @@ type Stop struct {
 	Capped        bool    `json:"capped"`        // the tank is too small to reach the flag from this stop
 	Shortfall     float64 `json:"shortfall"`     // what doesn't fit: save this much or stop again
 	Reachable     bool    `json:"reachable"`     // enough resource to get to this stop
+
+	// Risky is the pit-menu value for the expected finish, without the extra
+	// lap the leader may give you. It differs from Target only when the plan's
+	// Finish has ExtraLapRisk; Target then covers that extra lap.
+	Risky       float64 `json:"risky"`
+	RiskyCapped bool    `json:"riskyCapped"`
 }
 
 // Plan is the full fuel/energy recommendation.
@@ -113,6 +119,10 @@ func Compute(r Race, res Resource, completedLaps, plannedLap int, p Params) Plan
 		s.Target = (fin.Safe - s.LapsUntilStop + p.ReserveLaps) * perLap
 		if s.Target > res.Capacity {
 			s.Capped, s.Shortfall, s.Target = true, s.Target-res.Capacity, res.Capacity
+		}
+		s.Risky = (fin.Expected - s.LapsUntilStop + p.ReserveLaps) * perLap
+		if s.Risky > res.Capacity {
+			s.RiskyCapped, s.Risky = true, res.Capacity
 		}
 		s.TargetPct = s.Target / res.Capacity
 		s.Add = max(s.Target-max(s.AtStop, 0), 0)

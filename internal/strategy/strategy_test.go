@@ -196,3 +196,25 @@ func TestCompute_HasExtensions(t *testing.T) {
 		t.Fatalf("extend = %+v", p.Extend)
 	}
 }
+
+func TestCompute_RiskyTarget(t *testing.T) {
+	// Leader and I cross the line together when the clock runs out: the
+	// worst case adds a lap. Big tank, so nothing is capped.
+	r := Race{
+		Timed:    true,
+		TimeLeft: 1000,
+		Leader:   Car{LapFrac: 0, Pace: 100, PaceSigma: 1},
+		Me:       Car{LapFrac: 0, Pace: 100, PaceSigma: 1},
+	}
+	p := Compute(r, Resource{Current: 50, Capacity: 300, PerLap: 10}, 0, 0, Params{SigmaK: 1})
+	f := p.Finish
+	if !f.ExtraLapRisk {
+		t.Fatalf("expected an extra-lap risk, got %+v", f)
+	}
+	for name, st := range map[string]Stop{"now": p.Now, "planned": p.Planned} {
+		wantGap := (f.Safe - f.Expected) * p.PerLapUsed
+		if st.Capped || st.RiskyCapped || !near(st.Target-st.Risky, wantGap) || st.Risky >= st.Target {
+			t.Errorf("%s: target %v risky %v, want gap %v", name, st.Target, st.Risky, wantGap)
+		}
+	}
+}

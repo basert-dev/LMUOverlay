@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Damage</title>
+<link rel="stylesheet" href="lib/overlay.css">
+<style>
+  .car { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; margin-top: 6px; }
+  .zone { height: 26px; border-radius: 3px; background: #2a2f36; font-size: 10px; display: grid; place-items: center; color: var(--dim); }
+  .zone.d1 { background: var(--warn); color: #000; }
+  .zone.d2 { background: var(--bad); color: #000; }
+  .zone.mid { background: transparent; }
+  .wheels { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; margin-top: 6px; font-size: 11px; }
+  .info { margin-top: 6px; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="panel">
+  <div class="title"><span>Damage</span></div>
+  <!-- 8 dent zones (front at the top). Zone index mapping is a first guess:
+       verify by hitting the wall with the front/rear/sides and adjust. -->
+  <div class="car">
+    <div class="zone" data-z="7">FL</div><div class="zone" data-z="0">F</div><div class="zone" data-z="1">FR</div>
+    <div class="zone" data-z="6">L</div><div class="zone mid"></div><div class="zone" data-z="2">R</div>
+    <div class="zone" data-z="5">RL</div><div class="zone" data-z="4">Re</div><div class="zone" data-z="3">RR</div>
+  </div>
+  <div class="wheels" id="wheels"></div>
+  <div class="info dim" id="info"></div>
+</div>
+<script src="lib/overlay.js"></script>
+<script>
+overlay((s) => {
+  const d = s.damage;
+  if (!d) return;
+  document.querySelectorAll(".zone[data-z]").forEach((el) => {
+    const v = d.dents[+el.dataset.z];
+    el.className = "zone" + (v ? " d" + v : "");
+  });
+  const names = ["FL", "FR", "RL", "RR"];
+  $("#wheels").innerHTML = d.wheels.map((w, i) => {
+    const st = w.detached ? `<span class="bad">detached</span>` : w.flat ? `<span class="bad">flat</span>` : `wear ${fmt.pct(w.wear)}`;
+    return `<div>${names[i]} ${st}</div>`;
+  }).join("");
+  const parts = [];
+  if (d.detached) parts.push(`<span class="bad">parts detached</span>`);
+  if (d.overheating) parts.push(`<span class="warn">overheating</span>`);
+  if (d.lastImpactAgo >= 0 && d.lastImpactAgo < 30) parts.push(`impact ${fmt.n(d.lastImpactMag, 0)} · ${fmt.n(d.lastImpactAgo, 0)}s ago`);
+  $("#info").innerHTML = parts.join(" · ");
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+:root {
+  --bg: rgba(12, 14, 18, 0.82);
+  --fg: #e8ebef;
+  --dim: #8a929c;
+  --ok: #4cd07d;
+  --warn: #f5b942;
+  --bad: #ff5a52;
+  --accent: #5ab0ff;
+  --radius: 6px;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+html, body {
+  margin: 0;
+  background: transparent; /* the window is transparent; panels draw their own background */
+  color: var(--fg);
+  overflow: hidden;
+  user-select: none;
+}
+
+.panel {
+  background: var(--bg);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+  margin: 4px;
+}
+
+.title {
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: var(--dim);
+  text-transform: uppercase;
+  display: flex;
+  justify-content: space-between;
+}
+
+.dim { color: var(--dim); }
+.ok { color: var(--ok); }
+.warn { color: var(--warn); }
+.bad { color: var(--bad); }
+
+body.offline .panel { opacity: 0.35; }
+body.offline .title::after { content: "no data"; color: var(--warn); }

@@ -1,0 +1,114 @@
+package strategy
+
+import "math"
+
+// Resource is something consumed per lap: fuel in liters, or virtual energy
+// as a fraction of the maximum (0..1).
+type Resource struct {
+	Current     float64
+	Capacity    float64 // tank size (fuel) or 1.0 (virtual energy)
+	PerLap      float64 // average use per green lap
+	PerLapSigma float64 // spread of per-lap use
+}
+
+// Params are user settings for the calculation.
+type Params struct {
+	ReserveLaps float64 // extra laps of resource to arrive with
+	SigmaK      float64 // how many std devs to add to consumption and pace scenarios
+	PitLoss     float64 // seconds lost driving through the pit lane (without service)
+	RefuelRate  float64 // resource units per second while refueling (0 = ignore service time)
+}
+
+// Stop describes refueling at the end of a given lap.
+type Stop struct {
+	AtLap         int     `json:"atLap"`         // pit at the end of this lap (completed-lap count)
+	LapsUntilStop float64 `json:"lapsUntilStop"` // distance from now to the stop
+	AtStop        float64 `json:"atStop"`        // resource left when arriving at the stop
+	Target        float64 `json:"target"`        // PIT MENU VALUE: level to leave the pits with (capped to the tank)
+	TargetPct     float64 `json:"targetPct"`     // Target as a fraction of capacity (0..1)
+	Add           float64 `json:"add"`           // what the crew actually puts in (Target - AtStop), for service time
+	Capped        bool    `json:"capped"`        // the tank is too small to reach the flag from this stop
+	Shortfall     float64 `json:"shortfall"`     // what doesn't fit: save this much or stop again
+	Reachable     bool    `json:"reachable"`     // enough resource to get to this stop
+}
+
+// Plan is the full fuel/energy recommendation.
+type Plan struct {
+	Finish       Finish  `json:"finish"`
+	PerLapUsed   float64 `json:"perLapUsed"` // consumption used, including the safety margin
+	NeedTotal    float64 `json:"needTotal"`  // resource needed from now to the flag (+ reserve)
+	NoStopNeeded bool    `json:"noStopNeeded"`
+	Now          Stop    `json:"now"`
+	Planned      Stop    `json:"planned"`
+	WindowOpen   int     `json:"windowOpen"`  // earliest lap a single stop reaches the flag
+	WindowClose  int     `json:"windowClose"` // last lap you can reach on what you have
+	TwoStops     bool    `json:"twoStops"`    // a single stop can't make it
+}
+
+// Compute builds the fuel/energy plan.
+//
+// completedLaps is my completed-lap count; plannedLap is the lap I intend to
+// pit at the end of (0 = latest possible lap).
+//
+// Each Stop's Target is the pit-menu value (level at pit exit); it drops the
+// later you stop, because less distance is left after the stop. The pit stop's
+// time loss can remove a lap from the race distance, which is why Compute runs
+// the finish model again with the stop included.
+func Compute(r Race, res Resource, completedLaps, plannedLap int, p Params) Plan {
+	perLap := res.PerLap + p.SigmaK*res.PerLapSigma
+	plan := Plan{PerLapUsed: perLap}
+	if perLap <= 0 || res.Capacity <= 0 {
+		return plan
+	}
+
+	// First pass: no stop.
+	fin := LapsToGo(r, 0, p.SigmaK)
+	need := (fin.Safe + p.ReserveLaps) * perLap
+	if math.IsNaN(need) {
+		return plan
+	}
+	if need <= res.Current {
+		plan.Finish, plan.NeedTotal, plan.NoStopNeeded = fin, need, true
+		return plan
+	}
+
+	// Second pass: include the time lost to the stop.
+	pitTime := p.PitLoss
+	if p.RefuelRate > 0 {
+		pitTime += (need - res.Current) / p.RefuelRate
+	}
+	fin = LapsToGo(r, pitTime, p.SigmaK)
+	need = (fin.Safe + p.ReserveLaps) * perLap
+	plan.Finish, plan.NeedTotal = fin, need
+	add := max(need-res.Current, 0)
+	if add == 0 {
+		plan.NoStopNeeded = true
+		return plan
+	}
+
+	pos := float64(completedLaps) + r.Me.LapFrac // where I am, in laps
+	plan.WindowClose = int(math.Floor(pos + res.Current/perLap))
+	plan.WindowOpen = max(int(math.Ceil(pos+fin.Safe+p.ReserveLaps-res.Capacity/perLap)), completedLaps+1)
+	plan.TwoStops = plan.WindowOpen > plan.WindowClose
+
+	// LMU's pit menu sets the ABSOLUTE level you leave the pits with, so the
+	// value to show is what the remaining distance after the stop needs.
+	stopAt := func(lap int) Stop {
+		s := Stop{AtLap: lap, LapsUntilStop: float64(lap) - pos}
+		s.AtStop = res.Current - s.LapsUntilStop*perLap
+		s.Reachable = s.AtStop >= 0
+		s.Target = (fin.Safe - s.LapsUntilStop + p.ReserveLaps) * perLap
+		if s.Target > res.Capacity {
+			s.Capped, s.Shortfall, s.Target = true, s.Target-res.Capacity, res.Capacity
+		}
+		s.TargetPct = s.Target / res.Capacity
+		s.Add = max(s.Target-max(s.AtStop, 0), 0)
+		return s
+	}
+	plan.Now = stopAt(completedLaps + 1)
+	if plannedLap <= completedLaps {
+		plannedLap = max(plan.WindowClose, completedLaps+1)
+	}
+	plan.Planned = stopAt(plannedLap)
+	return plan
+}

@@ -1,0 +1,261 @@
+// Package engine turns shared memory snapshots into the state the overlays
+// render: it tracks laps, runs the strategy model and collects damage info.
+package engine
+
+import (
+	"sync"
+
+	"lmuoverlay/internal/lmu"
+	"lmuoverlay/internal/strategy"
+)
+
+// Settings are the user-tunable strategy settings (config.json "strategy").
+type Settings struct {
+	ReserveLaps   float64 `json:"reserveLaps"`   // laps of margin at the flag
+	SigmaK        float64 `json:"sigmaK"`        // std devs added to consumption + pace scenarios
+	PitLoss       float64 `json:"pitLoss"`       // seconds lost in the pit lane, without service
+	RefuelRate    float64 `json:"refuelRate"`    // liters per second (0 = ignore service time)
+	LeaderPitLoss float64 `json:"leaderPitLoss"` // seconds the leader still loses in the pits (0 if unknown)
+	SampleLaps    int     `json:"sampleLaps"`    // laps averaged for pace and consumption
+	PlannedLap    int     `json:"plannedLap"`    // lap to pit at the end of (0 = latest possible)
+}
+
+// DefaultSettings returns sensible starting values.
+func DefaultSettings() Settings {
+	return Settings{ReserveLaps: 0.3, SigmaK: 1, PitLoss: 30, SampleLaps: 5}
+}
+
+// State is everything the overlays get, serialized as JSON.
+type State struct {
+	Connected bool    `json:"connected"`
+	Track     string  `json:"track,omitempty"`
+	IsRace    bool    `json:"isRace"`
+	Timed     bool    `json:"timed"`
+	TimeLeft  float64 `json:"timeLeft"`
+	GamePhase uint8   `json:"gamePhase"`
+
+	Me     *CarInfo `json:"me,omitempty"`
+	Leader *CarInfo `json:"leader,omitempty"`
+
+	Fuel   *ResourceInfo `json:"fuel,omitempty"`   // liters
+	Energy *ResourceInfo `json:"energy,omitempty"` // virtual energy, fraction 0..1 (Hypercar, LMGT3)
+	Damage *DamageInfo   `json:"damage,omitempty"`
+}
+
+// CarInfo is a short summary of one car.
+type CarInfo struct {
+	Driver    string  `json:"driver"`
+	Class     string  `json:"class"`
+	Place     uint8   `json:"place"`
+	Laps      int16   `json:"laps"`
+	LapFrac   float64 `json:"lapFrac"`
+	Pace      float64 `json:"pace"`
+	PaceSigma float64 `json:"paceSigma"`
+	Samples   int     `json:"samples"`
+}
+
+// ResourceInfo is the strategy result for one resource.
+type ResourceInfo struct {
+	Current  float64       `json:"current"`
+	Capacity float64       `json:"capacity"`
+	PerLap   float64       `json:"perLap"` // measured average, without margin
+	Samples  int           `json:"samples"`
+	Plan     strategy.Plan `json:"plan"`
+}
+
+// DamageInfo is the player's damage state.
+type DamageInfo struct {
+	Dents         [8]uint8     `json:"dents"` // 0 none, 1 some, 2 more; 8 zones around the car
+	Detached      bool         `json:"detached"`
+	Overheating   bool         `json:"overheating"`
+	LastImpactAgo float64      `json:"lastImpactAgo"` // seconds since last impact (-1 if none)
+	LastImpactMag float64      `json:"lastImpactMag"`
+	Wheels        [4]lmu.Wheel `json:"wheels"`
+}
+
+// Engine is safe for concurrent use.
+type Engine struct {
+	mu       sync.Mutex
+	settings Settings
+	trackers map[int32]*lapTracker
+	session  sessionKey
+	lastET   float64
+	state    State
+}
+
+type sessionKey struct {
+	track   string
+	session int32
+}
+
+// New creates an engine.
+func New(s Settings) *Engine {
+	if s.SampleLaps <= 0 {
+		s.SampleLaps = 5
+	}
+	return &Engine{settings: s, trackers: map[int32]*lapTracker{}}
+}
+
+// Settings returns the current settings.
+func (e *Engine) Settings() Settings {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.settings
+}
+
+// SetPlannedLap changes the planned stop lap (0 = latest possible).
+func (e *Engine) SetPlannedLap(lap int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.settings.PlannedLap = max(lap, 0)
+}
+
+// SetConnected records the game connection status.
+func (e *Engine) SetConnected(c bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !c {
+		e.state = State{}
+	}
+	e.state.Connected = c
+}
+
+// State returns a copy of the latest state.
+func (e *Engine) State() State {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.state
+}
+
+// Process feeds a new snapshot.
+func (e *Engine) Process(s *lmu.Snapshot) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	// New session or track: forget lap history (slot IDs get reused).
+	// A session restart shows up as the clock going backwards.
+	if k := (sessionKey{s.Track, s.Session}); k != e.session || s.CurrentET < e.lastET-1 {
+		e.session = k
+		e.trackers = map[int32]*lapTracker{}
+	}
+	e.lastET = s.CurrentET
+
+	st := State{
+		Connected: true,
+		Track:     s.Track,
+		IsRace:    s.IsRace(),
+		Timed:     s.EndET > 0 && (s.MaxLaps <= 0 || s.MaxLaps >= 10000), // timed races carry a huge MaxLaps
+		TimeLeft:  s.EndET - s.CurrentET,
+		GamePhase: s.GamePhase,
+	}
+
+	var me, leader *lmu.Vehicle
+	for i := range s.Vehicles {
+		v := &s.Vehicles[i]
+		t := e.trackers[v.ID]
+		if t == nil {
+			t = newLapTracker(e.settings.SampleLaps)
+			e.trackers[v.ID] = t
+		}
+		var p *lmu.PlayerTelemetry
+		if i == s.PlayerIdx {
+			p = s.Player
+			me = v
+		}
+		t.update(v, s, p)
+		if i == s.LeaderIdx {
+			leader = v
+		}
+	}
+	if me == nil || s.LapLength <= 0 {
+		e.state = st
+		return
+	}
+
+	st.Me = e.carInfo(me, s.LapLength)
+	if leader != nil {
+		st.Leader = e.carInfo(leader, s.LapLength)
+	}
+
+	if p := s.Player; p != nil {
+		st.Damage = &DamageInfo{
+			Dents:         p.DentSeverity,
+			Detached:      p.Detached,
+			Overheating:   p.Overheating,
+			LastImpactAgo: -1,
+			LastImpactMag: p.LastImpactMag,
+			Wheels:        p.Wheels,
+		}
+		if p.LastImpactET > 0 {
+			st.Damage.LastImpactAgo = s.CurrentET - p.LastImpactET
+		}
+
+		race := e.race(&st, me, leader, int(s.MaxLaps))
+		t := e.trackers[me.ID]
+		st.Fuel = e.resource(race, &t.fuel, p.Fuel, p.FuelCapacity, int(me.TotalLaps), 1)
+		if p.VirtualEnergy > 0 {
+			// mVirtualEnergy appears to be a 0..1 fraction; verify with lmudump.
+			st.Energy = e.resource(race, &t.ve, p.VirtualEnergy, 1, int(me.TotalLaps), 0)
+		}
+	}
+	e.state = st
+}
+
+func (e *Engine) carInfo(v *lmu.Vehicle, lapLen float64) *CarInfo {
+	t := e.trackers[v.ID]
+	pace, sigma := t.paceOr(v)
+	return &CarInfo{
+		Driver:    v.Driver,
+		Class:     v.Class,
+		Place:     v.Place,
+		Laps:      v.TotalLaps,
+		LapFrac:   clamp01(v.LapDist / lapLen),
+		Pace:      pace,
+		PaceSigma: sigma,
+		Samples:   len(t.pace.vals),
+	}
+}
+
+func (e *Engine) race(st *State, me, leader *lmu.Vehicle, maxLaps int) strategy.Race {
+	r := strategy.Race{
+		Timed:         st.Timed,
+		TimeLeft:      st.TimeLeft,
+		Me:            strategy.Car{LapFrac: st.Me.LapFrac, Pace: st.Me.Pace, PaceSigma: st.Me.PaceSigma, Finished: me.FinishStatus == 1},
+		MeIsLeader:    leader == nil || leader.ID == me.ID,
+		LeaderPitLoss: e.settings.LeaderPitLoss,
+	}
+	if leader != nil && st.Leader != nil {
+		r.Leader = strategy.Car{LapFrac: st.Leader.LapFrac, Pace: st.Leader.Pace, PaceSigma: st.Leader.PaceSigma, Finished: leader.FinishStatus == 1}
+	}
+	if !st.Timed {
+		ref := me
+		if leader != nil {
+			ref = leader
+		}
+		r.LeaderLapsToGo = maxLaps - int(ref.TotalLaps)
+	}
+	return r
+}
+
+// resource runs the plan for one resource. refuelScale converts the configured
+// liters/second into this resource's units (0 disables service time).
+func (e *Engine) resource(r strategy.Race, st *stats, cur, capacity float64, laps int, refuelScale float64) *ResourceInfo {
+	mean, sigma, ok := st.meanSigma(0.03)
+	info := &ResourceInfo{Current: cur, Capacity: capacity, PerLap: mean, Samples: len(st.vals)}
+	if !ok {
+		return info
+	}
+	info.Plan = strategy.Compute(r, strategy.Resource{
+		Current: cur, Capacity: capacity, PerLap: mean, PerLapSigma: sigma,
+	}, laps, e.settings.PlannedLap, strategy.Params{
+		ReserveLaps: e.settings.ReserveLaps,
+		SigmaK:      e.settings.SigmaK,
+		PitLoss:     e.settings.PitLoss,
+		RefuelRate:  e.settings.RefuelRate * refuelScale,
+	})
+	return info
+}
+
+func clamp01(v float64) float64 {
+	return min(max(v, 0), 1)
+}

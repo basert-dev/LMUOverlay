@@ -1,0 +1,73 @@
+# LMU Overlay
+
+Overlays for Le Mans Ultimate, written in Go. Reads the game's official shared memory (`LMU_Data`), computes strategy values and shows HTML overlays in transparent, click-through, always-on-top windows.
+
+## Requirements
+
+- In LMU: **Settings → Gameplay → Enable Plugins = ON**, then restart the game. This also turns on the built-in shared memory; no plugin DLL is needed.
+- Display mode **Borderless** or **Windowed**: overlay windows can't draw over exclusive fullscreen.
+- Go 1.25+ and the WebView2 runtime (already part of Windows 11).
+
+## Build & run
+
+```powershell
+go build -o bin/lmuoverlay.exe ./cmd/lmuoverlay
+go build -o bin/lmudump.exe ./cmd/lmudump
+.\bin\lmuoverlay.exe            # overlay windows + tray icon
+.\bin\lmuoverlay.exe -headless  # web server only: open http://127.0.0.1:8397/overlays/
+.\bin\lmuoverlay.exe -demo      # simulated race (10x speed), no game needed
+```
+
+Run it from the project folder, or set `overlayDir` in `config.json`. That file is created with defaults on first start.
+
+**Tray menu → Edit layout** shows window frames so you can move and resize the overlays. Unticking it saves their positions to `config.json`.
+
+## Overlays
+
+Overlays are plain HTML files in `overlays/`. **Editing or adding one needs no rebuild**: the app watches the folder and open overlays reload themselves. To add an overlay:
+
+1. Create `overlays/myoverlay.html`, include `lib/overlay.css` and `lib/overlay.js`, and call `overlay(state => …)`.
+2. Add a window entry for it to `config.json`, then restart. Or open it in a browser right away.
+
+`overlays/index.html` shows the raw state JSON that overlays receive.
+
+New *data* (a field from shared memory or a new calculation) needs Go changes: add it to `lmu.Snapshot` (`internal/lmu/snapshot.go`), then to `engine.State` (`internal/engine/engine.go`).
+
+## Fuel / virtual energy overlay
+
+The overlay shows **pit-menu values**: the level you leave the pits with, because that is what LMU's pit menu sets. It uses virtual energy for cars that have it (Hypercar, LMGT3) and fuel otherwise.
+
+- **Stop now**: the setting if you pit at the end of the current lap.
+- **Box L*n***: the setting if you pit at the end of lap *n*. This is the latest possible lap unless you set one: `POST /api/planned-lap?lap=N`, `?delta=1` / `?delta=-1`, or `?lap=0` for latest. A hotkey could call this later.
+- **⚑+1**: extra-lap risk. In a timed race, when the clock reaches zero the overall leader finishes their lap, and you finish when you next cross the line after that. If the leader crosses just after you, you drive one more lap. The model runs both cars' line-crossing schedules under pace scenarios (±`sigmaK`·σ) and plans for the worst case. ⚑+1 means that worst case includes a lap more than the expected case.
+- An orange value with **short X** means the tank can't hold enough to reach the flag from that stop: save that much, or stop again.
+- The footer shows consumption per lap (with the number of sampled laps), the single-stop pit window, and the time left.
+
+Consumption and pace are averaged over the last `sampleLaps` clean green laps. Laps with a pit visit, a yellow or a refuel are skipped, and so is the first, partial lap. Settings are under `strategy` in `config.json`:
+
+| key | meaning |
+|---|---|
+| `reserveLaps` | laps of margin at the flag |
+| `sigmaK` | std devs added to consumption and to the pace scenarios |
+| `pitLoss` | seconds lost driving through the pit lane (can remove a lap from your race) |
+| `refuelRate` | liters per second, to include service time (0 = ignore) |
+| `leaderPitLoss` | seconds the leader still loses in the pits before the flag, if known |
+
+## Layout of the code
+
+```
+cmd/lmuoverlay   app: shared memory → engine → HTTP/SSE → overlay windows (Wails v3)
+cmd/lmudump      prints live shared memory values, to check the struct layout
+internal/lmu     shared memory structs, lock/event protocol, Snapshot
+internal/engine  lap tracking (pace, consumption), state for overlays
+internal/strategy finish-line model and fuel plan (pure, unit tested)
+internal/server  overlay files, /events (SSE), /api/*
+internal/demo    simulated race
+overlays/        HTML overlays
+```
+
+## Shared memory notes
+
+- The Go structs in `internal/lmu/layout.go` mirror `SharedMemoryInterface.hpp` and `InternalsPlugin.hpp` in `<LMU>\Support\SharedMemoryInterface`. Those headers may not be redistributed, so don't commit them. After a game update, diff them against `layout.go` and run `go test ./internal/lmu` (size/offset checks).
+- Reading follows the SDK protocol: wait on `LMU_Data_HoldEvent` then `LMU_Data_DataEvent`, take the `LMU_SharedMemoryLock*` lock, copy, unlock.
+- Not yet verified against a live session: the unit of `mVirtualEnergy` (assumed to be a 0..1 fraction) and the mapping of the 8 dent zones in `damage.html`. Check both with `lmudump` on track.

@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>LMU Overlay</title>
+<link rel="stylesheet" href="lib/overlay.css">
+<style>
+  body { background: #111; padding: 16px; }
+  a { color: var(--accent); }
+  pre { font-size: 11px; color: var(--dim); max-height: 60vh; overflow: auto; }
+</style>
+</head>
+<body>
+<h3>LMU Overlay</h3>
+<ul>
+  <li><a href="fuel.html">fuel.html</a> — pit-menu fuel / virtual energy</li>
+  <li><a href="damage.html">damage.html</a> — damage</li>
+</ul>
+<p class="dim">Raw state (what overlays receive):</p>
+<pre id="raw">connecting…</pre>
+<script src="lib/overlay.js"></script>
+<script>overlay((s) => { $("#raw").textContent = JSON.stringify(s, null, 2); });</script>
+</body>
+</html>

@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Fuel / Energy</title>
+<link rel="stylesheet" href="lib/overlay.css">
+<style>
+  .rows { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; align-items: baseline; margin-top: 4px; }
+  .label { font-size: 12px; color: var(--dim); white-space: nowrap; }
+  .big { font-size: 26px; font-weight: 600; text-align: right; }
+  .sub { font-size: 12px; color: var(--dim); text-align: right; white-space: nowrap; }
+  .foot { margin-top: 6px; font-size: 12px; display: flex; justify-content: space-between; gap: 8px; }
+  .risk { color: var(--warn); font-weight: 600; }
+  .msg { font-size: 15px; padding: 6px 0; }
+</style>
+</head>
+<body>
+<div class="panel">
+  <div class="title"><span id="title">Fuel</span><span id="laps"></span></div>
+  <div id="content"></div>
+  <div class="foot dim" id="foot"></div>
+  <div class="foot dim" id="secondary"></div>
+</div>
+<script src="lib/overlay.js"></script>
+<script>
+// Pit-menu values: the level you LEAVE the pits with.
+// Primary resource is virtual energy when the car has it, else fuel.
+overlay((s) => {
+  const energy = s.energy && s.energy.capacity > 0 ? s.energy : null;
+  const r = energy || s.fuel;
+  const unit = energy ? "%" : "L";
+  $("#title").textContent = energy ? "Virtual energy" : "Fuel";
+  if (!r) { $("#content").innerHTML = `<div class="msg dim">waiting for car…</div>`; return; }
+
+  const val = (st) => energy ? fmt.pct(st.targetPct) : fmt.n(st.target, 1) + " L";
+  const subOf = (st) => energy ? "" : fmt.pct(st.targetPct);
+  const p = r.plan;
+  const f = p.finish || {};
+  $("#laps").innerHTML = f.expected
+    ? `${fmt.n(f.safe, 1)} laps to go` + (f.extraLapRisk ? ` <span class="risk">⚑+1</span>` : "")
+    : "";
+
+  let html;
+  if (r.samples === 0) {
+    html = `<div class="msg dim">measuring… complete a clean green lap</div>`;
+  } else if (p.noStopNeeded) {
+    const left = r.current - p.needTotal;
+    html = `<div class="msg ok">No stop needed · ${energy ? fmt.pct(left) : fmt.n(left) + " L"} spare</div>`;
+  } else {
+    const row = (label, st) => {
+      let cls = "", note = subOf(st);
+      if (!st.reachable) { cls = "bad"; note = "can't reach"; }
+      else if (st.capped) { cls = "warn"; note = `short ${energy ? fmt.pct(st.shortfall) : fmt.n(st.shortfall) + " L"}`; }
+      return `<div class="label">${label}</div><div class="big ${cls}">${val(st)}</div><div class="sub ${cls}">${note}</div>`;
+    };
+    html = `<div class="rows">
+      ${row("Stop now", p.now)}
+      ${row("Box L" + p.planned.atLap, p.planned)}
+    </div>`;
+  }
+  $("#content").innerHTML = html;
+
+  const per = energy ? fmt.pct(r.perLap, 2) : fmt.n(r.perLap, 2) + " L";
+  const win = p.windowOpen ? (p.twoStops ? `<span class="warn">2 stops</span>` : `window L${p.windowOpen}–L${p.windowClose}`) : "";
+  $("#foot").innerHTML = `<span>${per}/lap (${r.samples})</span><span>${win}</span><span>${s.timed ? fmt.time(s.timeLeft) : ""}</span>`;
+
+  // With virtual energy, also show fuel for reference.
+  $("#secondary").innerHTML = energy && s.fuel
+    ? `<span>fuel ${fmt.n(s.fuel.current)} / ${fmt.n(s.fuel.capacity, 0)} L</span><span>${fmt.n(s.fuel.perLap, 2)} L/lap</span>`
+    : "";
+});
+</script>
+</body>
+</html>

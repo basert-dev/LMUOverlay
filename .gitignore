@@ -1,0 +1,4 @@
+bin/
+config.json
+# Studio 397 SDK headers must not be redistributed
+*.hpp

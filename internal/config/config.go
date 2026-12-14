@@ -32,7 +32,7 @@ type Config struct {
 // Default returns the default configuration.
 func Default() Config {
 	return Config{
-		Listen:     "127.0.0.1:8397",
+		Listen:     "127.0.0.1:0", // any free port: the windows get the address
 		OverlayDir: "overlays",
 		Hz:         20,
 		Strategy:   engine.DefaultSettings(),

@@ -283,7 +283,8 @@ func Read(rd io.Reader) (Header, []Frame, error) {
 	defer zr.Close()
 	sc := bufio.NewScanner(zr)
 	sc.Buffer(make([]byte, 1<<20), 64<<20)
-	var h Header
+	// Settings added after the recording was made keep their defaults.
+	h := Header{Settings: engine.DefaultSettings()}
 	if !sc.Scan() {
 		return h, nil, errors.New("empty recording")
 	}

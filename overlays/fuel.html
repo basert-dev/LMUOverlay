@@ -49,7 +49,7 @@ overlay((s) => {
       ${!r.source
         ? html`<div class="msg dim">measuring… a quarter lap to go</div>`
         : r.waiting
-        ? html`<div class="msg dim">plan from the green flag</div>`
+        ? html`<div class="msg dim">Wait for race start</div>`
         : p.noStopNeeded
         ? html`<div class="msg ok">No stop needed · ${amount(r.current - p.needTotal, ve ? 2 : 1)} spare</div>`
         : html`
@@ -118,7 +118,11 @@ function Trust(r) {
 // Use per lap: the average (of the counted laps, how many in brackets; or the
 // estimate it starts from) and the last lap. A last lap that wasn't counted
 // (pits) is dimmed.
+// Usage is the Use row: the average, the last lap and the target (the most to
+// use per lap to make the box lap, or the flag; orange when it is below the
+// average, i.e. you have to save).
 function Usage(r, amount) {
+  const target = !r.waiting && r.plan ? r.plan.targetPerLap : 0;
   const avg = r.source === "game" ? "game" : r.source === "lap" ? "this lap" : `avg (${r.samples})`;
   return html`
     <div class="extend">
@@ -131,6 +135,11 @@ function Usage(r, amount) {
         <span class="lap">last</span>
         <span class="save ${!r.lastCounted && "dim"}">${r.lastLap > 0 ? amount(r.lastLap, 2) : "–"}</span>
       </div>
+      ${target > 0 && html`
+        <div class="cell">
+          <span class="lap">target</span>
+          <span class="save ${target < r.perLap ? "warn" : "ok"}">${amount(target, 2)}</span>
+        </div>`}
     </div>`;
 }
 

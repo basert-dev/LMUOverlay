@@ -14,6 +14,7 @@ import (
 // Settings are the user-tunable strategy settings (config.json "strategy").
 type Settings struct {
 	ReserveLaps   float64 `json:"reserveLaps"`   // laps of margin at the flag
+	MinLeftPct    float64 `json:"minLeftPct"`    // % of the tank (VE) never to go below, at the box lap and the flag
 	SigmaK        float64 `json:"sigmaK"`        // std devs added to consumption + pace scenarios
 	PitLoss       float64 `json:"pitLoss"`       // seconds lost in the pit lane, without service
 	RefuelRate    float64 `json:"refuelRate"`    // liters per second (0 = ignore service time)
@@ -24,7 +25,7 @@ type Settings struct {
 
 // DefaultSettings returns sensible starting values.
 func DefaultSettings() Settings {
-	return Settings{ReserveLaps: 0.3, SigmaK: 1, PitLoss: 30, SampleLaps: 5}
+	return Settings{ReserveLaps: 0.3, MinLeftPct: 0.15, SigmaK: 1, PitLoss: 30, SampleLaps: 5}
 }
 
 // State is everything the overlays get, serialized as JSON.
@@ -424,6 +425,7 @@ func (e *Engine) resource(r strategy.Race, st *stats, cur, capacity float64, lap
 		Current: cur, Capacity: capacity, PerLap: mean, PerLapSigma: sigma,
 	}, laps, e.settings.PlannedLap, strategy.Params{
 		ReserveLaps: e.settings.ReserveLaps,
+		MinLeft:     capacity * e.settings.MinLeftPct / 100,
 		SigmaK:      e.settings.SigmaK,
 		PitLoss:     e.settings.PitLoss,
 		RefuelFixed: e.refuelFixed,

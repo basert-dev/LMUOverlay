@@ -13,16 +13,21 @@ type Resource struct {
 
 // Params are user settings for the calculation.
 type Params struct {
-	ReserveLaps float64 // extra laps of resource to arrive with
+	ReserveLaps float64 // extra laps of resource to arrive at the flag with
+	// MinLeft is the least to have left at any time, in resource units: at
+	// the box lap and at the flag (on top of ReserveLaps). Running dry in LMU
+	// is a stop-and-go penalty.
+	MinLeft     float64
 	SigmaK      float64 // how many std devs to add to consumption and pace scenarios
 	PitLoss     float64 // seconds lost driving through the pit lane (without service)
 	RefuelRate  float64 // resource units per second while refueling (0 = ignore service time)
 	RefuelFixed float64 // seconds every refuel takes on top (nozzle in and out)
 	// HoldClose is the last lap of the window shown before (0 = none). The
-	// window keeps it while what's left reaches to within a dead band of it,
-	// so a box lap right on the edge does not flicker. The band is half the
-	// safety buffer the use per lap carries (SigmaK spreads over the laps to
-	// the stop), at least CloseMargin: a held lap stays within that buffer.
+	// window only moves to a later lap once what's left reaches past it by a
+	// dead band, so a box lap right on the edge does not flicker. The band is
+	// half the safety buffer the use per lap carries (SigmaK spread over the
+	// laps to the stop), at least CloseMargin. It moves to an earlier lap at
+	// once: a box lap is always reachable.
 	HoldClose int
 }
 
@@ -57,6 +62,10 @@ type Plan struct {
 	PerLapUsed   float64 `json:"perLapUsed"` // consumption used, including the safety margin
 	NeedTotal    float64 `json:"needTotal"`  // resource needed from now to the flag (+ reserve)
 	NoStopNeeded bool    `json:"noStopNeeded"`
+	// TargetPerLap is the most you can use per lap from here and still make
+	// the box lap (Planned), or the flag with the reserve when no stop is
+	// needed. 0 when unknown.
+	TargetPerLap float64 `json:"targetPerLap"`
 	Now          Stop    `json:"now"`
 	Planned      Stop    `json:"planned"`
 	WindowOpen   int     `json:"windowOpen"`  // earliest lap a single stop reaches the flag
@@ -93,14 +102,18 @@ func Compute(r Race, res Resource, completedLaps, plannedLap int, p Params) Plan
 		return plan
 	}
 
+	m := max(p.MinLeft, 0)
+	usable := res.Current - m // what can be used before hitting the minimum
+
 	// First pass: no stop.
 	fin := LapsToGo(r, 0, p.SigmaK)
-	need := (fin.Safe + p.ReserveLaps) * perLap
+	need := (fin.Safe+p.ReserveLaps)*perLap + m
 	if math.IsNaN(need) {
 		return plan
 	}
 	if need <= res.Current {
 		plan.Finish, plan.NeedTotal, plan.NoStopNeeded = fin, need, true
+		plan.TargetPerLap = toFlag(usable, fin.Safe, p.ReserveLaps)
 		return plan
 	}
 
@@ -110,22 +123,23 @@ func Compute(r Race, res Resource, completedLaps, plannedLap int, p Params) Plan
 		pitTime += p.RefuelFixed + (need-res.Current)/p.RefuelRate
 	}
 	fin = LapsToGo(r, pitTime, p.SigmaK)
-	need = (fin.Safe + p.ReserveLaps) * perLap
+	need = (fin.Safe+p.ReserveLaps)*perLap + m
 	plan.Finish, plan.NeedTotal = fin, need
 	add := max(need-res.Current, 0)
 	if add == 0 {
 		plan.NoStopNeeded = true
+		plan.TargetPerLap = toFlag(usable, fin.Safe, p.ReserveLaps)
 		return plan
 	}
 
 	pos := float64(completedLaps) + r.Me.LapFrac // where I am, in laps
-	reach := pos + res.Current/perLap
+	reach := pos + usable/perLap
 	plan.WindowClose = int(math.Floor(reach))
 	band := max(CloseMargin, (reach-pos)*p.SigmaK*res.PerLapSigma/perLap/2)
-	if h := p.HoldClose; h > 0 && reach >= float64(h)-band && reach < float64(h+1)+band {
+	if h := p.HoldClose; h > 0 && plan.WindowClose > h && reach < float64(h+1)+band {
 		plan.WindowClose = h
 	}
-	plan.WindowOpen = max(int(math.Ceil(pos+fin.Safe+p.ReserveLaps-res.Capacity/perLap)), completedLaps+1)
+	plan.WindowOpen = max(int(math.Ceil(pos+fin.Safe+p.ReserveLaps-(res.Capacity-m)/perLap)), completedLaps+1)
 	plan.TwoStops = plan.WindowOpen > plan.WindowClose
 
 	// LMU's pit menu sets the ABSOLUTE level you leave the pits with, so the
@@ -133,12 +147,12 @@ func Compute(r Race, res Resource, completedLaps, plannedLap int, p Params) Plan
 	stopAt := func(lap int) Stop {
 		s := Stop{AtLap: lap, LapsUntilStop: float64(lap) - pos}
 		s.AtStop = res.Current - s.LapsUntilStop*perLap
-		s.Reachable = s.AtStop >= 0
-		s.Target = (fin.Safe - s.LapsUntilStop + p.ReserveLaps) * perLap
+		s.Reachable = s.AtStop >= m
+		s.Target = (fin.Safe-s.LapsUntilStop+p.ReserveLaps)*perLap + m
 		if s.Target > res.Capacity {
 			s.Capped, s.Shortfall, s.Target = true, s.Target-res.Capacity, res.Capacity
 		}
-		s.Risky = (fin.Expected - s.LapsUntilStop + p.ReserveLaps) * perLap
+		s.Risky = (fin.Expected-s.LapsUntilStop+p.ReserveLaps)*perLap + m
 		if s.Risky > res.Capacity {
 			s.RiskyCapped, s.Risky = true, res.Capacity
 		}
@@ -155,8 +169,20 @@ func Compute(r Race, res Resource, completedLaps, plannedLap int, p Params) Plan
 		plannedLap = max(plan.WindowClose, completedLaps+1)
 	}
 	plan.Planned = stopAt(plannedLap)
-	plan.Extend = extensions(res.Current, perLap, pos, plan.WindowClose, fin.Safe, p.ReserveLaps)
+	if plan.Planned.LapsUntilStop > 0 {
+		plan.TargetPerLap = usable / plan.Planned.LapsUntilStop
+	}
+	plan.Extend = extensions(usable, perLap, pos, plan.WindowClose, fin.Safe, p.ReserveLaps)
 	return plan
+}
+
+// toFlag is the use per lap that gets current to the flag, arriving with the
+// reserve (as the "no stop" saving does).
+func toFlag(current, lapsToFlag, reserveLaps float64) float64 {
+	if d := lapsToFlag + reserveLaps; d > 0 {
+		return current / d
+	}
+	return 0
 }
 
 // extensions works out the saving per lap that makes what's left last to the

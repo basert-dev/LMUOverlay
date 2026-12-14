@@ -261,12 +261,56 @@ func TestCompute_HoldClose(t *testing.T) {
 	if c := close(62, 10); c != 11 {
 		t.Errorf("clearly reachable: close %d, want 11", c)
 	}
-	// Just short of the lap shown (0.01 laps): kept.
-	if c := close(59.9, 11); c != 11 {
-		t.Errorf("just short: close %d, want held 11", c)
+	// Short of the lap shown, even by 0.01 laps: moves back, a box lap is
+	// always reachable.
+	if c := close(59.9, 11); c != 10 {
+		t.Errorf("just short: close %d, want 10", c)
 	}
-	// Clearly short (0.2 laps): moves back.
-	if c := close(58, 11); c != 10 {
-		t.Errorf("short: close %d, want 10", c)
+}
+
+func TestCompute_TargetPerLap(t *testing.T) {
+	r := Race{Timed: true, TimeLeft: 2000, Leader: Car{Pace: 100}, Me: Car{Pace: 100}, MeIsLeader: true}
+	// 60 L at 10 L/lap from lap 5.0: the latest box lap is 11, 6 laps away.
+	p := Compute(r, Resource{Current: 60, Capacity: 100, PerLap: 9.5}, 5, 0, Params{})
+	if p.Planned.AtLap != 11 || !near(p.TargetPerLap, 10) {
+		t.Errorf("box L%d target %v, want L11 and 10 L/lap", p.Planned.AtLap, p.TargetPerLap)
+	}
+	// A box lap set later (L12, 7 laps): less per lap.
+	if p := Compute(r, Resource{Current: 60, Capacity: 100, PerLap: 9.5}, 5, 12, Params{}); !near(p.TargetPerLap, 60.0/7) {
+		t.Errorf("planned L12: target %v, want %v", p.TargetPerLap, 60.0/7)
+	}
+	// No stop needed: to the flag (20 laps) plus the reserve (1 lap).
+	if p := Compute(r, Resource{Current: 99, Capacity: 100, PerLap: 4}, 5, 0, Params{ReserveLaps: 1}); !p.NoStopNeeded || !near(p.TargetPerLap, 99.0/21) {
+		t.Errorf("no stop: %v target %v, want %v", p.NoStopNeeded, p.TargetPerLap, 99.0/21)
+	}
+}
+
+// Never below MinLeft: not at the box lap, not at the flag.
+func TestCompute_MinLeft(t *testing.T) {
+	r := Race{Timed: true, TimeLeft: 2000, Leader: Car{Pace: 100}, Me: Car{Pace: 100}, MeIsLeader: true}
+	res := Resource{Current: 60, Capacity: 100, PerLap: 10}
+	// Without: lap 11 is reached with exactly 0 left.
+	if p := Compute(r, res, 5, 0, Params{}); p.WindowClose != 11 || p.Planned.AtStop != 0 {
+		t.Fatalf("without: close %d arrives with %v", p.WindowClose, p.Planned.AtStop)
+	}
+	p := Compute(r, res, 5, 0, Params{MinLeft: 0.5})
+	if p.WindowClose != 10 || p.Planned.AtStop < 0.5 {
+		t.Errorf("box L%d arrives with %v, want L10 with at least 0.5", p.WindowClose, p.Planned.AtStop)
+	}
+	if !near(p.TargetPerLap, 59.5/5) {
+		t.Errorf("target %v, want %v", p.TargetPerLap, 59.5/5)
+	}
+	// Lap 11 is unreachable now (it would arrive with 0).
+	if q := Compute(r, res, 5, 11, Params{MinLeft: 0.5}); q.Planned.Reachable {
+		t.Errorf("L11 with nothing left counts as reachable")
+	}
+	// The pit target covers the minimum at the flag: from L10, 10 laps to go.
+	if !near(p.Planned.Target, 100.5) && !p.Planned.Capped {
+		t.Errorf("target at the stop %v, want 100.5 (capped)", p.Planned.Target)
+	}
+	// No stop: needs the laps, the reserve and the minimum.
+	q := Compute(r, Resource{Current: 99, Capacity: 100, PerLap: 4}, 5, 0, Params{ReserveLaps: 1, MinLeft: 0.5})
+	if !q.NoStopNeeded || !near(q.NeedTotal, 21*4+0.5) {
+		t.Errorf("no stop %v, need %v, want %v", q.NoStopNeeded, q.NeedTotal, 21*4+0.5)
 	}
 }

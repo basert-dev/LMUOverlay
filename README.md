@@ -15,10 +15,12 @@ go build -o bin/lmuoverlay.exe ./cmd/lmuoverlay
 go build -o bin/lmudump.exe ./cmd/lmudump
 go build -o bin/lmureplay.exe ./cmd/lmureplay
 .\bin\lmuoverlay.exe            # overlay windows + tray icon
-.\bin\lmuoverlay.exe -headless  # web server only: open http://127.0.0.1:8397/overlays/
+.\bin\lmuoverlay.exe -headless  # web server only: open the logged address, e.g. http://127.0.0.1:49740/overlays/
 .\bin\lmuoverlay.exe -demo      # simulated race (10x speed), no game needed
 .\bin\lmuoverlay.exe -record    # start with recording on (tray: Record race)
 ```
+
+The web server takes a free port each time it starts (`listen` is `127.0.0.1:0`), so copies never clash; the overlay windows are given the address. **Open in browser** and **Open debug data** in the tray menu open it, and it is logged at the start. For a fixed link set a port in `listen`, e.g. `127.0.0.1:8397` (a replay, or a taken port, still gets a free one).
 
 Run it from the project folder, or set `overlayDir` in `config.json`. That file is created with defaults on first start.
 
@@ -61,13 +63,13 @@ The overlay shows **pit-menu values**: the level you leave the pits with, becaus
 
 - **Stop now**: the setting if you pit at the end of the current lap.
 - **Pit stop**: the game's own stop time for what is set in the pit menu right now (refuel, tyres, repairs, driver change), from `pitStopLength` in the REST API. It doesn't include the pit lane (`pitLoss`). Adjust the pit menu and watch it change. "–" while in the pits, where the game reports none.
-- **Box L*n***: the setting if you pit at the end of lap *n*. This is the latest possible lap unless you set one. It only moves to a later lap once that lap is clearly reachable, and back once it's clearly not (a dead band of half the safety margin, at least 0.1 laps), so it doesn't flicker on the edge. To set one: `POST /api/planned-lap?lap=N`, `?delta=1` / `?delta=-1`, or `?lap=0` for latest. A hotkey could call this later.
+- **Box L*n***: the setting if you pit at the end of lap *n*. This is the latest possible lap unless you set one. It only moves to a later lap once that lap is clearly reachable (by half the safety margin, at least 0.1 laps), so it doesn't flicker on the edge; it moves back to an earlier lap at once, so it is always reachable. To set one: `POST /api/planned-lap?lap=N`, `?delta=1` / `?delta=-1`, or `?lap=0` for latest. A hotkey could call this later.
 - **⚑+1**: extra-lap risk. In a timed race, when the clock reaches zero the overall leader finishes their lap, and you finish when you next cross the line after that. If the leader crosses just after you, you drive one more lap. The model runs both cars' line-crossing schedules under pace scenarios (±`sigmaK`·σ) and plans for the worst case. ⚑+1 means that worst case includes a lap more than the expected case. The pit targets then show two values: the big one also covers the extra lap (take it by default), and the small **risky X** only covers the expected finish. It saves a second or two in the pits, but if the extra lap happens you have to save a lap's worth over the stint.
 - An orange value with **short X** means the tank can't hold enough to reach the flag from that stop: save that much, or stop again.
-- **Use**: average use per lap (over the counted laps, their number in brackets; or "game" / "this lap" while it is an estimate) and the last lap's use. A last lap that wasn't counted (a pit lap) is dimmed; after a refuel it shows "–".
+- **Use**: average use per lap (over the counted laps, their number in brackets; or "game" / "this lap" while it is an estimate) and the last lap's use. A last lap that wasn't counted (a pit lap) is dimmed; after a refuel it shows "–". **target** is the most you can use per lap from here and still make the box lap with `minLeftPct` left, or the flag (with the reserve) when no stop is needed; orange when it is below the average, i.e. you have to save.
 - **Save/lap +1 / +2 / +3**: how much less to use per lap, from now until the stop, to pit 1, 2 or 3 laps later than the window closes (e.g. 1 % short with 5 laps to go = 0.2 % per lap). It is measured against the per-lap use with the safety margin. Green is a saving up to 5 % of normal use, orange up to 12 %, red above that; a cell keeps its colour until the value is 0.5 % past the limit. When a saving would get you to the flag, it shows "no stop" instead (arriving with the reserve).
 - **No stop needed · X spare**: what you will have left at the flag beyond the reserve, to two decimals (VE).
-- Before the green flag of a race (grid, formation lap) the game's race clock is no use, so there is no plan, only "plan from the green flag" and the use per lap.
+- Before the green flag of a race (grid, formation lap) the game's race clock is no use, so there is no plan, only "Wait for race start" and the use per lap.
 - The footer shows the single-stop pit window and the time left.
 
 Consumption and pace are averaged over the last `sampleLaps` clean laps. Laps with a pit visit or a refuel are skipped, and so is the first, partial lap. Yellows don't matter: LMU has no full course yellow and nobody slows down for a local yellow. Settings are under `strategy` in `config.json`:
@@ -83,6 +85,7 @@ Estimates are planned with a 5 % spread on the use per lap.
 | key | meaning |
 |---|---|
 | `reserveLaps` | laps of margin at the flag |
+| `minLeftPct` | % of the tank never to go below, at the box lap and at the flag (on top of `reserveLaps`): running dry is a stop-and-go penalty. Default 0.15 |
 | `sigmaK` | std devs added to consumption and to the pace scenarios |
 | `pitLoss` | seconds lost driving through the pit lane, on top of the refuel time (both can remove a lap from your race) |
 | `refuelRate` | liters per second for refuel service time, only used until the game reports its own rate (0 = ignore). The game's rates come from its REST API; VE cars fall back to 0.4 s per 1 % |
@@ -90,7 +93,7 @@ Estimates are planned with a 5 % spread on the use per lap.
 
 ## Debugging the numbers
 
-While the app runs, these show what it is working with (local only, port 8397):
+While the app runs, these show what it is working with (local only, on the app's port; **Open debug data** in the tray menu opens the second):
 
 - `GET /api/state`: everything the overlays get.
 - `GET /api/debug`: the inputs behind it. The settings, the latest raw game data, and for your car and the leader the sample windows the averages come from, plus the last 30 laps with lap time, fuel and VE used, and whether each was counted (and if not, why: pits, refuel, first lap).
@@ -104,6 +107,17 @@ A recording keeps one frame per second plus every frame where a lap count, pits,
 .\bin\lmureplay.exe -at 1834 recordings\rec-....jsonl.gz    # state at session time 1834 s
 .\bin\lmureplay.exe -debug recordings\rec-....jsonl.gz      # full debug data at the end
 ```
+
+Or watch it in the overlays, as it happened:
+
+```powershell
+.\bin\lmuoverlay.exe -replay recordings\rec-....jsonl.gz -speed 10 -from 2500
+```
+
+- `-speed`: 1 = real time (default), 10 = ten times faster. The tray menu changes it while playing (×1 to ×60) and has **Pause**; its top line shows where the replay is ("Replay · Race 41:40 / 1:00:00 · ×10").
+- `-from`: start at that session time (seconds) of the race, or of the last session if there is no race. Everything before goes through at once, so the averages are complete when playback starts.
+- The game isn't read and nothing is recorded meanwhile. The plan uses your current `config.json` settings, so a change there shows straight away. Gaps longer than 2 s in the recording (menus, loading) are cut short.
+- It runs on a free port of its own, so it can run next to the overlay you race with. **Open in browser** in the tray menu opens its pages.
 
 ## Layout of the code
 

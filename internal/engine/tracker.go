@@ -46,6 +46,7 @@ type lapTracker struct {
 	dirty      bool   // lap included pits or a refuel, or is the first seen
 	why        string // first reason the current lap became dirty
 	startFuel  float64
+	holdClose  int // last window close shown, for the plan's hysteresis
 	startVE    float64
 	startFrac  float64 // lap fraction where watching this lap began (0 at the line)
 

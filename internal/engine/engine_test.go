@@ -220,8 +220,9 @@ func TestEngine_StartEstimates(t *testing.T) {
 	if r := at(0.2); r.Source != "game" || r.PerLap != 0.038 || r.Plan.PerLapUsed == 0 {
 		t.Errorf("start: source %q per lap %v plan %+v", r.Source, r.PerLap, r.Plan.PerLapUsed)
 	}
-	// 40 % of the lap seen: projected from it (3 %), with a fuel ratio.
-	if r := at(0.5); r.Source != "lap" || math.Abs(r.PerLap-0.03) > 1e-6 || r.FuelRatio == 0 {
+	// 40 % of the lap seen: its projection (3 %) blended 40:60 with the
+	// game's 3.8 %, with a fuel ratio.
+	if r := at(0.5); r.Source != "lap" || math.Abs(r.PerLap-0.0348) > 1e-6 || r.FuelRatio == 0 {
 		t.Errorf("projected: source %q per lap %v ratio %v", r.Source, r.PerLap, r.FuelRatio)
 	}
 	// After the line: the partial first lap doesn't count, a quarter into the next projects again.
@@ -238,5 +239,30 @@ func TestEngine_StartEstimates(t *testing.T) {
 	}
 	if r.Source != "laps" || r.Samples != 1 || math.Abs(r.PerLap-0.03) > 1e-6 {
 		t.Errorf("measured: source %q samples %d per lap %v", r.Source, r.Samples, r.PerLap)
+	}
+}
+
+// Before the green flag of a race the race clock is no use: no plan, only the
+// use per lap.
+func TestEngine_NoPlanBeforeGreen(t *testing.T) {
+	e := New(DefaultSettings())
+	e.SetWearables(lmu.Wearables{EstVEPerLap: 0.038})
+	snap := func(phase uint8, endET float64) *lmu.Snapshot {
+		return &lmu.Snapshot{
+			Track: "Test", Session: 10, CurrentET: 80, EndET: endET, MaxLaps: math.MaxInt32,
+			LapLength: 5000, GamePhase: phase, PlayerIdx: 0, LeaderIdx: 0,
+			Vehicles: []lmu.Vehicle{{ID: 1, Place: 1, LapDist: 3000, IsPlayer: true}},
+			Player:   &lmu.PlayerTelemetry{Fuel: 70, FuelCapacity: 117, VirtualEnergy: 1},
+		}
+	}
+	// Formation lap: the game's end time is garbage.
+	e.Process(snap(3, -2147483600))
+	if r := e.State().Energy; !r.Waiting || r.Plan.PerLapUsed != 0 || r.PerLap != 0.038 {
+		t.Errorf("formation lap: waiting %v plan %+v per lap %v", r.Waiting, r.Plan, r.PerLap)
+	}
+	// Green: plans.
+	e.Process(snap(5, 3680))
+	if r := e.State().Energy; r.Waiting || r.Plan.PerLapUsed == 0 {
+		t.Errorf("green: waiting %v plan %+v", r.Waiting, r.Plan)
 	}
 }

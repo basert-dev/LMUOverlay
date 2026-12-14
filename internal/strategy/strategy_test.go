@@ -242,3 +242,31 @@ func TestCompute_StopTime(t *testing.T) {
 		t.Errorf("with fixed refuel time: %v s, want 44.5", q.Now.StopTime)
 	}
 }
+
+func TestCompute_HoldClose(t *testing.T) {
+	// 20 laps to go, 10 L/lap, from lap 5.0: 60 L reach to lap 11.0.
+	r := Race{Timed: true, TimeLeft: 2000, Leader: Car{Pace: 100}, Me: Car{Pace: 100}, MeIsLeader: true}
+	close := func(cur float64, hold int) int {
+		return Compute(r, Resource{Current: cur, Capacity: 100, PerLap: 10}, 5, 0, Params{HoldClose: hold}).WindowClose
+	}
+	// Without a previous window: the latest reachable lap.
+	if c := close(60.2, 0); c != 11 {
+		t.Errorf("no hold: close %d, want 11", c)
+	}
+	// Just past lap 11 (by 0.02 laps): stays on the lap shown before.
+	if c := close(60.2, 10); c != 10 {
+		t.Errorf("on the edge: close %d, want held 10", c)
+	}
+	// Clearly past it (0.2 laps): moves on.
+	if c := close(62, 10); c != 11 {
+		t.Errorf("clearly reachable: close %d, want 11", c)
+	}
+	// Just short of the lap shown (0.01 laps): kept.
+	if c := close(59.9, 11); c != 11 {
+		t.Errorf("just short: close %d, want held 11", c)
+	}
+	// Clearly short (0.2 laps): moves back.
+	if c := close(58, 11); c != 10 {
+		t.Errorf("short: close %d, want 10", c)
+	}
+}

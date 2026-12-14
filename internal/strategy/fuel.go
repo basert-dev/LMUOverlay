@@ -18,7 +18,16 @@ type Params struct {
 	PitLoss     float64 // seconds lost driving through the pit lane (without service)
 	RefuelRate  float64 // resource units per second while refueling (0 = ignore service time)
 	RefuelFixed float64 // seconds every refuel takes on top (nozzle in and out)
+	// HoldClose is the last lap of the window shown before (0 = none). The
+	// window keeps it while what's left reaches to within a dead band of it,
+	// so a box lap right on the edge does not flicker. The band is half the
+	// safety buffer the use per lap carries (SigmaK spreads over the laps to
+	// the stop), at least CloseMargin: a held lap stays within that buffer.
+	HoldClose int
 }
+
+// CloseMargin is the smallest dead band (in laps) around the window's last lap.
+const CloseMargin = 0.1
 
 // Stop describes refueling at the end of a given lap.
 type Stop struct {
@@ -110,7 +119,12 @@ func Compute(r Race, res Resource, completedLaps, plannedLap int, p Params) Plan
 	}
 
 	pos := float64(completedLaps) + r.Me.LapFrac // where I am, in laps
-	plan.WindowClose = int(math.Floor(pos + res.Current/perLap))
+	reach := pos + res.Current/perLap
+	plan.WindowClose = int(math.Floor(reach))
+	band := max(CloseMargin, (reach-pos)*p.SigmaK*res.PerLapSigma/perLap/2)
+	if h := p.HoldClose; h > 0 && reach >= float64(h)-band && reach < float64(h+1)+band {
+		plan.WindowClose = h
+	}
 	plan.WindowOpen = max(int(math.Ceil(pos+fin.Safe+p.ReserveLaps-res.Capacity/perLap)), completedLaps+1)
 	plan.TwoStops = plan.WindowOpen > plan.WindowClose
 

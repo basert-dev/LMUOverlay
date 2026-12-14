@@ -61,11 +61,13 @@ The overlay shows **pit-menu values**: the level you leave the pits with, becaus
 
 - **Stop now**: the setting if you pit at the end of the current lap.
 - **Pit stop**: the game's own stop time for what is set in the pit menu right now (refuel, tyres, repairs, driver change), from `pitStopLength` in the REST API. It doesn't include the pit lane (`pitLoss`). Adjust the pit menu and watch it change. "–" while in the pits, where the game reports none.
-- **Box L*n***: the setting if you pit at the end of lap *n*. This is the latest possible lap unless you set one: `POST /api/planned-lap?lap=N`, `?delta=1` / `?delta=-1`, or `?lap=0` for latest. A hotkey could call this later.
+- **Box L*n***: the setting if you pit at the end of lap *n*. This is the latest possible lap unless you set one. It only moves to a later lap once that lap is clearly reachable, and back once it's clearly not (a dead band of half the safety margin, at least 0.1 laps), so it doesn't flicker on the edge. To set one: `POST /api/planned-lap?lap=N`, `?delta=1` / `?delta=-1`, or `?lap=0` for latest. A hotkey could call this later.
 - **⚑+1**: extra-lap risk. In a timed race, when the clock reaches zero the overall leader finishes their lap, and you finish when you next cross the line after that. If the leader crosses just after you, you drive one more lap. The model runs both cars' line-crossing schedules under pace scenarios (±`sigmaK`·σ) and plans for the worst case. ⚑+1 means that worst case includes a lap more than the expected case. The pit targets then show two values: the big one also covers the extra lap (take it by default), and the small **risky X** only covers the expected finish. It saves a second or two in the pits, but if the extra lap happens you have to save a lap's worth over the stint.
 - An orange value with **short X** means the tank can't hold enough to reach the flag from that stop: save that much, or stop again.
 - **Use**: average use per lap (over the counted laps, their number in brackets; or "game" / "this lap" while it is an estimate) and the last lap's use. A last lap that wasn't counted (a pit lap) is dimmed; after a refuel it shows "–".
-- **Save/lap +1 / +2 / +3**: how much less to use per lap, from now until the stop, to pit 1, 2 or 3 laps later than the window closes (e.g. 1 % short with 5 laps to go = 0.2 % per lap). It is measured against the per-lap use with the safety margin. Green is a saving up to 5 % of normal use, orange up to 12 %, red above that. When a saving would get you to the flag, it shows "no stop" instead (arriving with the reserve).
+- **Save/lap +1 / +2 / +3**: how much less to use per lap, from now until the stop, to pit 1, 2 or 3 laps later than the window closes (e.g. 1 % short with 5 laps to go = 0.2 % per lap). It is measured against the per-lap use with the safety margin. Green is a saving up to 5 % of normal use, orange up to 12 %, red above that; a cell keeps its colour until the value is 0.5 % past the limit. When a saving would get you to the flag, it shows "no stop" instead (arriving with the reserve).
+- **No stop needed · X spare**: what you will have left at the flag beyond the reserve, to two decimals (VE).
+- Before the green flag of a race (grid, formation lap) the game's race clock is no use, so there is no plan, only "plan from the green flag" and the use per lap.
 - The footer shows the single-stop pit window and the time left.
 
 Consumption and pace are averaged over the last `sampleLaps` clean laps. Laps with a pit visit or a refuel are skipped, and so is the first, partial lap. Yellows don't matter: LMU has no full course yellow and nobody slows down for a local yellow. Settings are under `strategy` in `config.json`:
@@ -73,7 +75,7 @@ Consumption and pace are averaged over the last `sampleLaps` clean laps. Laps wi
 Until your first clean lap the overlay still shows numbers, marked **⚠** in the title:
 
 1. **⚠ game estimate**: the use per lap the game assumes, worked out from its pit menu ("23% 6 laps", "100% 26 laps": each amount lasts that many whole laps).
-2. **⚠ this lap**: once a quarter of the lap you are on is seen (not through the pits or with a refuel), its use so far projected to a whole lap. The fuel ratio also shows from then on.
+2. **⚠ this lap**: once a quarter of the lap you are on is seen (not through the pits or with a refuel), its use so far projected to a whole lap. Use around a lap is uneven, so the projection is blended with the game's estimate by how much of the lap was seen (half a lap seen: half each). The fuel ratio also shows from then on.
 3. **⚠ 1 lap / 2 laps**: your own clean laps, ignoring the game's estimate. From 3 laps on the ⚠ goes away.
 
 Estimates are planned with a 5 % spread on the use per lap.

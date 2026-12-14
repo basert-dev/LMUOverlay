@@ -71,6 +71,9 @@ type ResourceInfo struct {
 	LastCounted bool          `json:"lastCounted"`
 	Samples     int           `json:"samples"`
 	Plan        strategy.Plan `json:"plan"`
+	// Waiting is true before the green flag of a race: there is no race
+	// length to plan with yet, so Plan is empty.
+	Waiting bool `json:"waiting,omitempty"`
 	// Source says where PerLap comes from: "laps" (your clean laps),
 	// "lap" (projected from the lap you are on), "game" (the game's estimate
 	// from its pit menu), or "" (nothing yet). Only "laps" is measured.
@@ -125,7 +128,8 @@ type Engine struct {
 	fillFuel       float64                       // pit crew refuel rates from the REST API (last known),
 	fillVE         float64                       // liters/s and VE/s; 0 until seen
 	refuelFixed    float64                       // seconds every refuel adds (nozzle in + out)
-	estVE, estFuel float64                       // the game\'s per-lap estimates (last known)
+	estVE, estFuel float64                       // the game's per-lap estimates (last known)
+	planBlocked    bool                          // no race length yet (before green): no plan
 	inFront        func(gameWindow uintptr) bool // nil: always in front
 	state          State
 }
@@ -196,9 +200,15 @@ type estimate struct {
 }
 
 // startEstimate picks the estimate before the first clean lap: the current
-// lap projected to a whole lap, else the game's own estimate.
+// lap projected to a whole lap, else the game's own estimate. Use around a lap
+// is uneven, so a projection from part of a lap is blended with the game's
+// estimate by how much of the lap was seen.
 func startEstimate(t *lapTracker, frac, cur, start, game float64) estimate {
 	if v, ok := t.projectedUse(frac, cur, start); ok {
+		if game > 0 {
+			w := min(max(frac-t.startFrac, 0), 1)
+			v = w*v + (1-w)*game
+		}
 		return estimate{v, "lap"}
 	}
 	if game > 0 {
@@ -254,6 +264,11 @@ func (e *Engine) Process(s *lmu.Snapshot) {
 		e.hasVE = false
 	}
 	e.lastET = s.CurrentET
+	// Before the green flag of a race (grid, formation lap) the game's race
+	// clock is meaningless: a countdown, or an invalid end time. Plan only
+	// from green; also never without a race length.
+	e.planBlocked = (s.IsRace() && s.GamePhase < 5) ||
+		(s.EndET <= 0 && (s.MaxLaps <= 0 || s.MaxLaps >= 10000))
 
 	st := State{
 		Connected: true,
@@ -327,7 +342,7 @@ func (e *Engine) Process(s *lmu.Snapshot) {
 			// VE cars: virtual energy (a 0..1 fraction) is the limit and the
 			// pit menu sets it; fuel follows through the fuel ratio.
 			est := startEstimate(t, st.Me.LapFrac, p.VirtualEnergy, t.startVE, e.estVE)
-			st.Energy = e.resource(race, &t.ve, p.VirtualEnergy, 1, int(me.TotalLaps), veRate, est)
+			st.Energy = e.resource(race, &t.ve, p.VirtualEnergy, 1, int(me.TotalLaps), veRate, est, &t.holdClose)
 			st.Energy.FuelRatio = fuelRatio(&t.fuel, &t.ve, e.settings.SigmaK)
 			if st.Energy.FuelRatio == 0 {
 				// Before the first clean lap: from the lap you are on, with the
@@ -342,7 +357,7 @@ func (e *Engine) Process(s *lmu.Snapshot) {
 			st.Energy.LastLap, st.Energy.LastCounted = t.lastUse(func(l LapRecord) float64 { return l.VE })
 		} else {
 			est := startEstimate(t, st.Me.LapFrac, p.Fuel, t.startFuel, e.estFuel)
-			st.Fuel = e.resource(race, &t.fuel, p.Fuel, p.FuelCapacity, int(me.TotalLaps), fuelRate, est)
+			st.Fuel = e.resource(race, &t.fuel, p.Fuel, p.FuelCapacity, int(me.TotalLaps), fuelRate, est, &t.holdClose)
 			st.Fuel.PitMenuStop = menuStop
 			st.Fuel.LastLap, st.Fuel.LastCounted = t.lastUse(func(l LapRecord) float64 { return l.Fuel })
 		}
@@ -389,7 +404,7 @@ func (e *Engine) race(st *State, me, leader *lmu.Vehicle, maxLaps int) strategy.
 // resource runs the plan for one resource. refuelRate is the pit crew's rate
 // in this resource's units per second (0 leaves out service time).
 // Without measured laps it plans with est, assuming a 5 % spread.
-func (e *Engine) resource(r strategy.Race, st *stats, cur, capacity float64, laps int, refuelRate float64, est estimate) *ResourceInfo {
+func (e *Engine) resource(r strategy.Race, st *stats, cur, capacity float64, laps int, refuelRate float64, est estimate, hold *int) *ResourceInfo {
 	mean, sigma, ok := st.meanSigma(0.03)
 	info := &ResourceInfo{Current: cur, Capacity: capacity, PerLap: mean, Samples: len(st.vals), RefuelRate: refuelRate, Source: "laps"}
 	if !ok {
@@ -400,6 +415,11 @@ func (e *Engine) resource(r strategy.Race, st *stats, cur, capacity float64, lap
 		mean, sigma = est.perLap, est.perLap*0.05
 		info.PerLap, info.Source = mean, est.source
 	}
+	if e.planBlocked {
+		info.Waiting = true
+		*hold = 0
+		return info
+	}
 	info.Plan = strategy.Compute(r, strategy.Resource{
 		Current: cur, Capacity: capacity, PerLap: mean, PerLapSigma: sigma,
 	}, laps, e.settings.PlannedLap, strategy.Params{
@@ -408,7 +428,9 @@ func (e *Engine) resource(r strategy.Race, st *stats, cur, capacity float64, lap
 		PitLoss:     e.settings.PitLoss,
 		RefuelFixed: e.refuelFixed,
 		RefuelRate:  refuelRate,
+		HoldClose:   *hold,
 	})
+	*hold = info.Plan.WindowClose
 	return info
 }
 

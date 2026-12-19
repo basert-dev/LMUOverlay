@@ -11,7 +11,7 @@ Overlays for Le Mans Ultimate, written in Go. Reads the game's official shared m
 ## Build & run
 
 ```powershell
-go build -o bin/lmuoverlay.exe ./cmd/lmuoverlay
+go build -ldflags "-H=windowsgui" -o bin/lmuoverlay.exe ./cmd/lmuoverlay   # no console window
 go build -o bin/lmudump.exe ./cmd/lmudump
 go build -o bin/lmureplay.exe ./cmd/lmureplay
 .\bin\lmuoverlay.exe            # overlay windows + tray icon
@@ -19,6 +19,8 @@ go build -o bin/lmureplay.exe ./cmd/lmureplay
 .\bin\lmuoverlay.exe -demo      # simulated race (10x speed), no game needed
 .\bin\lmuoverlay.exe -record    # start with recording on (tray: Record race)
 ```
+
+The overlay is built as a Windows app, so no console window opens. Started from a terminal it still prints its log there; it also writes `lmuoverlay.log` next to `config.json`, new at every start.
 
 The web server takes a free port each time it starts (`listen` is `127.0.0.1:0`), so copies never clash; the overlay windows are given the address. **Open in browser** and **Open debug data** in the tray menu open it, and it is logged at the start. For a fixed link set a port in `listen`, e.g. `127.0.0.1:8397` (a replay, or a taken port, still gets a free one).
 

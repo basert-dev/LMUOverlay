@@ -16,6 +16,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -39,6 +40,12 @@ import (
 )
 
 func main() {
+	attachParentConsole()
+	logFile := setupLog()
+	if logFile != nil {
+		defer logFile.Close()
+	}
+
 	cfgPath := flag.String("config", "config.json", "config file (created with defaults if missing)")
 	headless := flag.Bool("headless", false, "no overlay windows, only the web server")
 	demoMode := flag.Bool("demo", false, "feed a simulated race instead of reading the game")
@@ -283,6 +290,9 @@ func runWindows(ctx context.Context, cancel context.CancelFunc, cfgPath string, 
 	menu.AddSeparator()
 	menu.Add("Quit").OnClick(func(*application.Context) { app.Quit() })
 	tray := app.SystemTray.New()
+	icon := iconPNG(trayIconSize())
+	tray.SetIcon(icon)
+	tray.SetDarkModeIcon(icon) // red works on light and dark taskbars
 	tray.SetTooltip("LMU Overlay")
 	tray.SetMenu(menu)
 
@@ -356,6 +366,18 @@ func listen(addr string, replay bool) (net.Listener, error) {
 func mergePlanned(s engine.Settings) engine.Settings {
 	s.PlannedLap = 0
 	return s
+}
+
+// setupLog sends the log to the terminal (when started from one) and to
+// lmuoverlay.log in the app folder, rewritten at every start: the exe has no
+// console window of its own.
+func setupLog() *os.File {
+	f, err := os.Create(filepath.Join(appRoot(), "lmuoverlay.log"))
+	if err != nil {
+		return nil
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.MultiWriter(os.Stderr, f), nil)))
+	return f
 }
 
 // appRoot finds the folder holding "overlays": the working directory, the

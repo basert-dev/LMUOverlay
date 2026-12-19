@@ -94,7 +94,9 @@ function LapsToGo(f) {
 // the shortfall) if the tank can't hold enough to reach the flag.
 function StopRow(label, stop, extraLap, amount, ve) {
   const decimals = ve ? 0 : 1;
-  const status = !stop.reachable ? "bad" : stop.capped ? "warn" : "";
+  // Red: runs dry before the stop. Orange: gets there below the minimum
+  // (minLeftPct), or the tank can't hold enough to reach the flag.
+  const status = !stop.reachable ? "bad" : stop.low || stop.capped ? "warn" : "";
   // Both capped at a full tank: the risky value would just repeat the big number.
   const showRisky = extraLap && amount(stop.risky, decimals) !== amount(stop.target, decimals);
   return html`
@@ -102,6 +104,7 @@ function StopRow(label, stop, extraLap, amount, ve) {
     <div class="big ${status}">${amount(stop.target, decimals)}</div>
     <div class="sub">
       ${!stop.reachable && html`<span class="bad">can't reach</span>`}
+      ${stop.low && html`<span class="warn">arrive ${amount(Math.max(stop.atStop, 0), 2)}</span>`}
       ${stop.reachable && showRisky && html`<span>risky ${amount(stop.risky, decimals)}</span>`}
       ${stop.reachable && stop.capped && html`<span class="warn">short ${amount(stop.shortfall)}</span>`}
     </div>`;

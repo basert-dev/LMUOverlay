@@ -44,7 +44,8 @@ type Stop struct {
 	Add           float64 `json:"add"`           // what the crew actually puts in (Target - AtStop), for service time
 	Capped        bool    `json:"capped"`        // the tank is too small to reach the flag from this stop
 	Shortfall     float64 `json:"shortfall"`     // what doesn't fit: save this much or stop again
-	Reachable     bool    `json:"reachable"`     // enough resource to get to this stop
+	Reachable     bool    `json:"reachable"`     // enough resource to get to this stop (not running dry)
+	Low           bool    `json:"low"`           // gets there, but with less than MinLeft
 	// StopTime is the expected time lost to this stop: the pit lane plus
 	// refuelling Add (without repairs, tyres or a driver change).
 	StopTime float64 `json:"stopTime"`
@@ -147,7 +148,8 @@ func Compute(r Race, res Resource, completedLaps, plannedLap int, p Params) Plan
 	stopAt := func(lap int) Stop {
 		s := Stop{AtLap: lap, LapsUntilStop: float64(lap) - pos}
 		s.AtStop = res.Current - s.LapsUntilStop*perLap
-		s.Reachable = s.AtStop >= m
+		s.Reachable = s.AtStop >= 0
+		s.Low = s.Reachable && s.AtStop < m
 		s.Target = (fin.Safe-s.LapsUntilStop+p.ReserveLaps)*perLap + m
 		if s.Target > res.Capacity {
 			s.Capped, s.Shortfall, s.Target = true, s.Target-res.Capacity, res.Capacity

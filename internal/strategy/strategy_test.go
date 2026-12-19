@@ -300,9 +300,17 @@ func TestCompute_MinLeft(t *testing.T) {
 	if !near(p.TargetPerLap, 59.5/5) {
 		t.Errorf("target %v, want %v", p.TargetPerLap, 59.5/5)
 	}
-	// Lap 11 is unreachable now (it would arrive with 0).
-	if q := Compute(r, res, 5, 11, Params{MinLeft: 0.5}); q.Planned.Reachable {
-		t.Errorf("L11 with nothing left counts as reachable")
+	// Lap 11 arrives with 0: reachable, but below the minimum.
+	if q := Compute(r, res, 5, 11, Params{MinLeft: 0.5}); !q.Planned.Reachable || !q.Planned.Low {
+		t.Errorf("L11 with nothing left: reachable %v low %v, want true, true", q.Planned.Reachable, q.Planned.Low)
+	}
+	// Lap 12 runs dry.
+	if q := Compute(r, res, 5, 12, Params{MinLeft: 0.5}); q.Planned.Reachable {
+		t.Errorf("L12 past running dry counts as reachable")
+	}
+	// The box lap arrives above the minimum.
+	if p.Planned.Low {
+		t.Errorf("box L%d arrives with %v: low", p.Planned.AtLap, p.Planned.AtStop)
 	}
 	// The pit target covers the minimum at the flag: from L10, 10 laps to go.
 	if !near(p.Planned.Target, 100.5) && !p.Planned.Capped {

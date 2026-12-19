@@ -43,7 +43,7 @@ func (e *Engine) Debug() Debug {
 		d.WearAge = time.Since(e.wearAt).Seconds()
 	}
 	if s := e.lastSnap; s != nil {
-		d.Me = e.carDebug(s, s.PlayerIdx)
+		d.Me = e.carDebug(s, e.meIdx) // also the team car while watching
 		d.Leader = e.carDebug(s, s.LeaderIdx)
 	}
 	return d

@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
 	"lmuoverlay/internal/lmu"
+	"lmuoverlay/internal/strategy"
 )
 
 // Simulates a timed race: the leader laps in 95 s, I lap in 100 s using 3 L/lap.
@@ -302,5 +304,62 @@ func TestEngine_TeamCarWhileWatching(t *testing.T) {
 	})
 	if st := e.State(); st.Watching || st.Damage == nil || st.Energy.Current != 0.39 {
 		t.Errorf("driving: watching %v damage %v energy %v", st.Watching, st.Damage != nil, st.Energy.Current)
+	}
+}
+
+// While watching, the coarse levels inflate the spread of the lap samples;
+// the plan caps it at 5 % of the average.
+func TestEngine_WatchingCapsSpread(t *testing.T) {
+	e := New(DefaultSettings())
+	st := &stats{n: 5}
+	for _, v := range []float64{0.0275, 0.0353, 0.0275, 0.0353, 0.0314} { // 3.14 % in 1/255 steps
+		st.add(v)
+	}
+	race := strategy.Race{Timed: true, TimeLeft: 6000, Leader: strategy.Car{Pace: 100}, Me: strategy.Car{Pace: 100}, MeIsLeader: true}
+	var hold int
+	driving := e.resource(race, st, 0.835, 1, 100, 0.025, estimate{}, &hold).Plan.PerLapUsed
+	e.watching = true
+	hold = 0
+	watching := e.resource(race, st, 0.835, 1, 100, 0.025, estimate{}, &hold).Plan.PerLapUsed
+	if math.Abs(watching-0.0314*1.05) > 1e-4 {
+		t.Errorf("watching: plans with %.4f per lap, want %.4f (average + 5 %%)", watching, 0.0314*1.05)
+	}
+	if driving <= watching {
+		t.Errorf("driving: %.4f per lap, want the full spread (more than %.4f)", driving, watching)
+	}
+}
+
+// The game stops updating a teammate's VE while you are in its replay: the
+// level freezes, then jumps. Laps starting or ending on the frozen level are
+// skipped instead of counting 0 % and then two laps' worth.
+func TestTracker_FrozenVE(t *testing.T) {
+	tr := newLapTracker(5)
+	const lapTime, perLap = 100.0, 0.03
+	frozenFrom, frozenTo := 520.0, 680.0 // frozen from mid lap 6 to mid lap 7
+	ve := 0.9
+	for et := 0.0; et <= 1000; et += 1 {
+		if et < frozenFrom || et >= frozenTo {
+			ve = 0.9 - perLap*et/lapTime
+		}
+		laps := int16(et / lapTime)
+		v := &lmu.Vehicle{TotalLaps: laps, LapDist: math.Mod(et, lapTime) * 50}
+		tr.update(v, &lmu.Snapshot{CurrentET: et, LapLength: 5000}, &lmu.PlayerTelemetry{VirtualEnergy: ve, Fuel: 50})
+	}
+	var got []string
+	for _, l := range tr.log {
+		got = append(got, fmt.Sprintf("L%d:%.3f:%v:%s", l.Lap, l.VE, l.Counted, l.Skipped))
+	}
+	for _, l := range tr.log {
+		if l.Counted && math.Abs(l.VE-perLap) > 0.001 {
+			t.Errorf("counted a wrong lap: %v", got)
+			break
+		}
+	}
+	// The crossing at 600 s is on the frozen level: the lap ending there
+	// (record 6) and the one starting there (record 7) are skipped.
+	for _, l := range tr.log {
+		if (l.Lap == 6 || l.Lap == 7) != (l.Skipped == "no VE data") {
+			t.Errorf("lap %d skipped %q: %v", l.Lap, l.Skipped, got)
+		}
 	}
 }

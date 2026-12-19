@@ -49,6 +49,8 @@ type lapTracker struct {
 	holdClose  int // last window close shown, for the plan's hysteresis
 	startVE    float64
 	startFrac  float64 // lap fraction where watching this lap began (0 at the line)
+	lastVE     float64 // VE level last seen, and when it last changed: a level
+	veChanged  float64 // that stops changing is stale data (see veStaleAfter)
 
 	pace stats
 	fuel stats
@@ -65,8 +67,14 @@ type LapRecord struct {
 	Fuel    float64 `json:"fuel,omitempty"`    // fuel used (player only)
 	VE      float64 `json:"ve,omitempty"`      // virtual energy used (player only)
 	Counted bool    `json:"counted"`           // went into the averages
-	Skipped string  `json:"skipped,omitempty"` // why not: pits, refuel, first lap
+	Skipped string  `json:"skipped,omitempty"` // why not: pits, refuel, first lap, no VE data
 }
+
+// veStaleAfter: a VE level that hasn't changed for this long while the car
+// is on track is stale. A teammate's car is only updated every ~13 s, and
+// the game stops updating it altogether while you are in its replay; a lap
+// starting or ending on a stale level would count a wrong use.
+const veStaleAfter = 30.0
 
 const lapLogLen = 30
 
@@ -78,7 +86,7 @@ func (t *lapTracker) lastUse(use func(LapRecord) float64) (float64, bool) {
 		return 0, false
 	}
 	l := t.log[len(t.log)-1]
-	if l.Skipped == "refuel" || l.Skipped == "first lap" || use(l) <= 0 {
+	if l.Skipped == "refuel" || l.Skipped == "first lap" || l.Skipped == "no VE data" || use(l) <= 0 {
 		return 0, false
 	}
 	return use(l), l.Counted
@@ -104,9 +112,18 @@ func (t *lapTracker) update(v *lmu.Vehicle, s *lmu.Snapshot, p *lmu.PlayerTeleme
 	if p != nil && (p.Fuel > t.startFuel+0.05 || p.VirtualEnergy > t.startVE+0.002) {
 		t.markDirty("refuel")
 	}
+	if p != nil && p.VirtualEnergy != t.lastVE {
+		t.lastVE, t.veChanged = p.VirtualEnergy, s.CurrentET
+	}
 
 	if v.TotalLaps == t.lastLaps {
 		return
+	}
+	// The VE level at this crossing is stale: the lap ending here and the
+	// one starting here would use it.
+	veStale := p != nil && p.VirtualEnergy > 0 && s.CurrentET-t.veChanged > veStaleAfter
+	if veStale {
+		t.markDirty("no VE data")
 	}
 	// Line crossing.
 	if t.lastLaps >= 0 {
@@ -151,6 +168,8 @@ func (t *lapTracker) update(v *lmu.Vehicle, s *lmu.Snapshot, p *lmu.PlayerTeleme
 		t.markDirty("pits")
 	} else if firstSeen {
 		t.markDirty("first lap")
+	} else if veStale {
+		t.markDirty("no VE data")
 	}
 	if p != nil {
 		t.startFuel, t.startVE = p.Fuel, p.VirtualEnergy

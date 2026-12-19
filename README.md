@@ -47,7 +47,7 @@ The overlay windows show only while you are on track (driving, or watching cars:
 
 ## Watching a teammate
 
-While a teammate drives your car (endurance team races), the game has no player car and no telemetry. The overlays then follow your team's car anyway: the REST API names it (`teamInfo`), its virtual energy comes from REST and its fuel from scoring. The fuel overlay shows the driver's name in the title. Both levels only come in 1/255 steps (0.39 %), so a single lap's use is rough; the 5-lap average evens that out to about 0.1 %. The damage overlay stays empty: there is no damage data for a car someone else drives.
+While a teammate drives your car (endurance team races), the game has no player car and no telemetry. The overlays then follow your team's car anyway: the REST API names it (`teamInfo`), its virtual energy comes from REST and its fuel from scoring. The fuel overlay shows the driver's name in the title. Both levels only come in 1/255 steps (0.39 %), so a single lap's use is rough; the 5-lap average evens that out to about 0.1 %, and the safety margin's spread is capped at 5 % of the average (the rough laps would inflate it). While you are in the game's replay the VE level stops updating; a lap that starts or ends on a level that hasn't changed for 30 s is skipped ("no VE data" in `/api/debug`). The damage overlay stays empty: there is no damage data for a car someone else drives.
 
 ## Damage overlay
 

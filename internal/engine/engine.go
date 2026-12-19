@@ -134,6 +134,8 @@ type Engine struct {
 	refuelFixed    float64                       // seconds every refuel adds (nozzle in + out)
 	estVE, estFuel float64                       // the game's per-lap estimates (last known)
 	planBlocked    bool                          // no race length yet (before green): no plan
+	meIdx          int                           // index of the car followed (yours, or the team car while watching), -1 none
+	watching       bool                          // following the team car someone else drives
 	inFront        func(gameWindow uintptr) bool // nil: always in front
 	state          State
 }
@@ -221,6 +223,10 @@ func startEstimate(t *lapTracker, frac, cur, start, game float64) estimate {
 	return estimate{}
 }
 
+// watchSigma caps the spread of the use per lap (as a share of the average)
+// while watching a teammate: the same 5 % the plan assumes for estimates.
+const watchSigma = 0.05
+
 // defaultVEFillRate is LMU's virtual energy refuel rate: 0.4 s per 1 %.
 const defaultVEFillRate = 0.025
 
@@ -299,6 +305,7 @@ func (e *Engine) Process(s *lmu.Snapshot) {
 		}
 	}
 	st.Show = (st.Driving || st.Watching) && (e.inFront == nil || e.inFront(s.AppWindow))
+	e.meIdx, e.watching = playerIdx, st.Watching
 
 	var me, leader *lmu.Vehicle
 	for i := range s.Vehicles {
@@ -451,6 +458,12 @@ func (e *Engine) resource(r strategy.Race, st *stats, cur, capacity float64, lap
 		}
 		mean, sigma = est.perLap, est.perLap*0.05
 		info.PerLap, info.Source = mean, est.source
+	}
+	if e.watching && sigma > mean*watchSigma {
+		// The team car's levels come in 1/255 steps, every few seconds, so
+		// each lap's measured use is off by up to about half a percent. The
+		// average evens that out; the spread doesn't, so cap it.
+		sigma = mean * watchSigma
 	}
 	if e.planBlocked {
 		info.Waiting = true

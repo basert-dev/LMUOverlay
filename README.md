@@ -43,6 +43,10 @@ New *data* (a field from shared memory or a new calculation) needs Go changes: a
 
 The overlay windows show only while you are on track (driving, or watching cars: the game reports realtime or "on track") **and** LMU is the window in front. Menus, the garage, setup screens and switching to another app or the desktop hide them, like TinyPedal. Edit layout always shows them. In a browser (no `?win=`) pages always show.
 
+## Watching a teammate
+
+While a teammate drives your car (endurance team races), the game has no player car and no telemetry. The overlays then follow your team's car anyway: the REST API names it (`teamInfo`), its virtual energy comes from REST and its fuel from scoring. The fuel overlay shows the driver's name in the title. Both levels only come in 1/255 steps (0.39 %), so a single lap's use is rough; the 5-lap average evens that out to about 0.1 %. The damage overlay stays empty: there is no damage data for a car someone else drives.
+
 ## Damage overlay
 
 Integrity values, 100 = undamaged:

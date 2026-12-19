@@ -8,7 +8,9 @@ import (
 )
 
 // Shape as returned by a live LMU (GT3) session.
-const sampleRepair = `{"fuelInfo":{"currentFuel":82.9},"wearables":{"body":{"aero":0.25,"detachableParts":[true,false]},
+const sampleRepair = `{"fuelInfo":{"currentBattery":0.0,"currentFuel":60.0,"currentVirtualEnergy":112450984.0,"maxBattery":0.0,"maxFuel":120.0,"maxVirtualEnergy":775000000.0},
+"teamInfo":{"driverNames":["Driver A","Driver B"],"teamName":"Team","vehicleName":"296GT3 Custom Team 2024 #397"},
+"pitMenu":{"pitMenu":[{"name":"DAMAGE:","currentSetting":2,"default":0,"settings":[{"text":"Do Not Repair"},{"text":"Repair Body"},{"text":"Repair All"}]}]},"wearables":{"body":{"aero":0.25,"detachableParts":[true,false]},
 "brakes":[0.036,0.036,0.032,0.032],"suspension":[0.0,0.1,0.0,0.3],"tires":[0.99,0.98,0.97,0.96]},
 "pitStopLength":{"timeInSeconds":2.303560256958008},
 "pitStopTimes":{"times":{"FixAeroDamage":30.0,"FixAllDamage":30.0,"FixRandomDelay":5.0,"FixTimeConcurrent":0.0,
@@ -28,6 +30,15 @@ func TestParseWearables(t *testing.T) {
 	}
 	if w.RefuelFixed != 2 || math.Abs(w.MenuStopTime-2.3036) > 1e-3 {
 		t.Errorf("refuel fixed %v s, menu stop %v s; want 2, 2.30", w.RefuelFixed, w.MenuStopTime)
+	}
+	if w.TeamCar != "296GT3 Custom Team 2024 #397" || len(w.TeamDrivers) != 2 || math.Abs(w.TeamVE-0.1451) > 1e-4 || w.TeamFuelMax != 120 {
+		t.Errorf("team car %q drivers %v VE %v tank %v", w.TeamCar, w.TeamDrivers, w.TeamVE, w.TeamFuelMax)
+	}
+	if len(w.RepairChoices) != 3 || w.RepairSet != "Repair All" {
+		t.Errorf("repair choices %v set %q", w.RepairChoices, w.RepairSet)
+	}
+	if w, _ := parseWearables(repairAndRefuel{}); w.TeamVE != -1 {
+		t.Errorf("no fuelInfo: team VE %v, want -1", w.TeamVE)
 	}
 	if _, ok := parseWearables(repairAndRefuel{}); ok {
 		t.Error("empty response should not parse")

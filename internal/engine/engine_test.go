@@ -266,3 +266,41 @@ func TestEngine_NoPlanBeforeGreen(t *testing.T) {
 		t.Errorf("green: waiting %v plan %+v", r.Waiting, r.Plan)
 	}
 }
+
+// While a teammate drives your car the game has no player car: the plan
+// follows the team car named by the REST API.
+func TestEngine_TeamCarWhileWatching(t *testing.T) {
+	e := New(DefaultSettings())
+	e.SetWearables(lmu.Wearables{TeamCar: "GT3 #397", TeamVE: 0.40, TeamFuelMax: 120, EstVEPerLap: 0.04})
+	e.Process(&lmu.Snapshot{
+		Track: "Test", Session: 10, CurrentET: 600, EndET: 3600, MaxLaps: math.MaxInt32,
+		LapLength: 5000, GamePhase: 5, PlayerIdx: -1, LeaderIdx: 0,
+		Vehicles: []lmu.Vehicle{
+			{ID: 1, Place: 1, TotalLaps: 6, LapDist: 1000, Name: "Hyper #1"},
+			{ID: 2, Place: 9, TotalLaps: 5, LapDist: 2500, Name: "GT3 #397", FuelFraction: 0.25},
+		},
+	})
+	st := e.State()
+	if !st.Watching || !st.Show || st.Me == nil || st.Me.Place != 9 {
+		t.Fatalf("watching %v show %v me %+v", st.Watching, st.Show, st.Me)
+	}
+	if st.Energy == nil || st.Energy.Current != 0.40 || st.Energy.Plan.PerLapUsed == 0 {
+		t.Errorf("energy %+v", st.Energy)
+	}
+	if st.Damage != nil {
+		t.Errorf("damage shown for a car someone else drives: %+v", st.Damage)
+	}
+	// Your own car while you drive: the player car, not watching.
+	e.Process(&lmu.Snapshot{
+		Track: "Test", Session: 10, CurrentET: 601, EndET: 3600, MaxLaps: math.MaxInt32,
+		LapLength: 5000, GamePhase: 5, PlayerIdx: 1, LeaderIdx: 0, InRealtime: true,
+		Vehicles: []lmu.Vehicle{
+			{ID: 1, Place: 1, TotalLaps: 6, LapDist: 1010, Name: "Hyper #1"},
+			{ID: 2, Place: 9, TotalLaps: 5, LapDist: 2600, Name: "GT3 #397", IsPlayer: true},
+		},
+		Player: &lmu.PlayerTelemetry{Fuel: 30, FuelCapacity: 120, VirtualEnergy: 0.39},
+	})
+	if st := e.State(); st.Watching || st.Damage == nil || st.Energy.Current != 0.39 {
+		t.Errorf("driving: watching %v damage %v energy %v", st.Watching, st.Damage != nil, st.Energy.Current)
+	}
+}

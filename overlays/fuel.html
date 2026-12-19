@@ -42,7 +42,7 @@ overlay((s) => {
   return html`
     <div class="panel">
       <div class="title">
-        <span>${ve ? "Virtual energy" : "Fuel"} ${Trust(r)}</span>
+        <span>${ve ? "Virtual energy" : "Fuel"} ${Trust(r)} ${s.watching && html`<span class="dim">· ${s.me?.driver || "team car"}</span>`}</span>
         ${!r.waiting && LapsToGo(p.finish)}
       </div>
 
@@ -115,9 +115,6 @@ function Trust(r) {
   return html`<span class="warn">⚠ ${why}</span>`;
 }
 
-// Use per lap: the average (of the counted laps, how many in brackets; or the
-// estimate it starts from) and the last lap. A last lap that wasn't counted
-// (pits) is dimmed.
 // Usage is the Use row: the average, the last lap and the target (the most to
 // use per lap to make the box lap, or the flag; orange when it is below the
 // average, i.e. you have to save).

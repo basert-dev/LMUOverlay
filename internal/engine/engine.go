@@ -36,9 +36,12 @@ type State struct {
 	Timed     bool    `json:"timed"`
 	TimeLeft  float64 `json:"timeLeft"`
 	GamePhase uint8   `json:"gamePhase"`
-	Driving   bool    `json:"driving"`         // on track: driving or watching cars (not garage, monitor or menus)
-	Show      bool    `json:"show"`            // overlays should be visible: driving and the game is the window in front
-	Location  uint8   `json:"optionsLocation"` // 0 main UI, 1 loading, 2 monitor, 3 on track
+	Driving   bool    `json:"driving"`
+	// Watching is true while a teammate drives your car: the plan follows
+	// it, from coarser data; no damage.
+	Watching bool  `json:"watching,omitempty"` // on track: driving or watching cars (not garage, monitor or menus)
+	Show     bool  `json:"show"`               // overlays should be visible: driving and the game is the window in front
+	Location uint8 `json:"optionsLocation"`    // 0 main UI, 1 loading, 2 monitor, 3 on track
 
 	Me     *CarInfo `json:"me,omitempty"`
 	Leader *CarInfo `json:"leader,omitempty"`
@@ -281,7 +284,21 @@ func (e *Engine) Process(s *lmu.Snapshot) {
 		Driving:   s.InRealtime || s.OptionsLocation == 3,
 		Location:  s.OptionsLocation,
 	}
-	st.Show = st.Driving && (e.inFront == nil || e.inFront(s.AppWindow))
+
+	// Your team's car while a teammate drives it: the game has no player car
+	// then, so it is found by the name the REST API gives, with its levels
+	// from REST (VE) and scoring (fuel), both in coarse 1/255 steps.
+	player, playerIdx := s.Player, int(s.PlayerIdx)
+	var wear *lmu.Wearables
+	if time.Since(e.wearAt) < 5*time.Second {
+		wear = &e.wear
+	}
+	if playerIdx < 0 || player == nil {
+		if i, p := teamCar(s, wear); p != nil {
+			player, playerIdx, st.Watching = p, i, true
+		}
+	}
+	st.Show = (st.Driving || st.Watching) && (e.inFront == nil || e.inFront(s.AppWindow))
 
 	var me, leader *lmu.Vehicle
 	for i := range s.Vehicles {
@@ -292,8 +309,8 @@ func (e *Engine) Process(s *lmu.Snapshot) {
 			e.trackers[v.ID] = t
 		}
 		var p *lmu.PlayerTelemetry
-		if i == s.PlayerIdx {
-			p = s.Player
+		if i == playerIdx {
+			p = player
 			me = v
 		}
 		t.update(v, s, p)
@@ -311,23 +328,21 @@ func (e *Engine) Process(s *lmu.Snapshot) {
 		st.Leader = e.carInfo(leader, s.LapLength)
 	}
 
-	if p := s.Player; p != nil {
-		st.Damage = &DamageInfo{
-			Dents:         p.DentSeverity,
-			Detached:      p.Detached,
-			Overheating:   p.Overheating,
-			LastImpactAgo: -1,
-			LastImpactMag: p.LastImpactMag,
-			Wheels:        p.Wheels,
+	if p := player; p != nil {
+		if !st.Watching { // no damage data for a car someone else drives
+			st.Damage = &DamageInfo{
+				Dents:         p.DentSeverity,
+				Detached:      p.Detached,
+				Overheating:   p.Overheating,
+				LastImpactAgo: -1,
+				LastImpactMag: p.LastImpactMag,
+				Wheels:        p.Wheels,
+			}
+			if p.LastImpactET > 0 {
+				st.Damage.LastImpactAgo = s.CurrentET - p.LastImpactET
+			}
+			st.Damage.setIntegrity(wear)
 		}
-		if p.LastImpactET > 0 {
-			st.Damage.LastImpactAgo = s.CurrentET - p.LastImpactET
-		}
-		var wear *lmu.Wearables
-		if time.Since(e.wearAt) < 5*time.Second {
-			wear = &e.wear
-		}
-		st.Damage.setIntegrity(wear)
 
 		race := e.race(&st, me, leader, int(s.MaxLaps))
 		t := e.trackers[me.ID]
@@ -364,6 +379,27 @@ func (e *Engine) Process(s *lmu.Snapshot) {
 		}
 	}
 	e.state = st
+}
+
+// teamCar finds your team's car by the vehicle name the REST API reports and
+// makes up its levels: VE from REST, fuel from scoring's fuel fraction.
+// It returns -1, nil when the car isn't there or REST data is missing.
+func teamCar(s *lmu.Snapshot, w *lmu.Wearables) (int, *lmu.PlayerTelemetry) {
+	if w == nil || w.TeamCar == "" {
+		return -1, nil
+	}
+	for i := range s.Vehicles {
+		v := &s.Vehicles[i]
+		if v.Name != w.TeamCar {
+			continue
+		}
+		p := &lmu.PlayerTelemetry{FuelCapacity: w.TeamFuelMax, Fuel: v.FuelFraction * w.TeamFuelMax}
+		if w.TeamVE >= 0 {
+			p.VirtualEnergy = w.TeamVE
+		}
+		return i, p
+	}
+	return -1, nil
 }
 
 func (e *Engine) carInfo(v *lmu.Vehicle, lapLen float64) *CarInfo {

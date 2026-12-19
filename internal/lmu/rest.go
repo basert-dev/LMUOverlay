@@ -33,6 +33,15 @@ type Wearables struct {
 	// menu's "23% 6 laps" entries; 0 when the menu doesn't say.
 	EstVEPerLap   float64 `json:"estVEPerLap,omitempty"`   // virtual energy (0..1)
 	EstFuelPerLap float64 `json:"estFuelPerLap,omitempty"` // liters
+
+	// Your team's car, also while a teammate drives it (then the shared
+	// memory has no player car and no telemetry).
+	TeamCar     string   `json:"teamCar,omitempty"`     // vehicle name, as in scoring
+	TeamDrivers []string `json:"teamDrivers,omitempty"` // the team's drivers
+	// TeamVE is the car's virtual energy (0..1), -1 when unknown. For a car
+	// someone else drives, the game updates it in 1/255 steps.
+	TeamVE      float64 `json:"teamVE"`
+	TeamFuelMax float64 `json:"teamFuelMax,omitempty"` // tank size, liters
 }
 
 type repairAndRefuel struct {
@@ -62,6 +71,15 @@ type repairAndRefuel struct {
 	PitStopLength struct {
 		TimeInSeconds float64 `json:"timeInSeconds"`
 	} `json:"pitStopLength"`
+	TeamInfo struct {
+		DriverNames []string `json:"driverNames"`
+		VehicleName string   `json:"vehicleName"`
+	} `json:"teamInfo"`
+	FuelInfo struct {
+		CurrentVirtualEnergy float64 `json:"currentVirtualEnergy"`
+		MaxVirtualEnergy     float64 `json:"maxVirtualEnergy"`
+		MaxFuel              float64 `json:"maxFuel"`
+	} `json:"fuelInfo"`
 }
 
 // PollWearables fetches the damage state every interval and calls onWear with
@@ -109,6 +127,13 @@ func parseWearables(r repairAndRefuel) (Wearables, bool) {
 		VEFillRate:   r.PitStopTimes.Times.VirtualEnergyFillRate,
 		RefuelFixed:  r.PitStopTimes.Times.FuelInsert + r.PitStopTimes.Times.FuelRemove,
 		MenuStopTime: r.PitStopLength.TimeInSeconds,
+		TeamCar:      r.TeamInfo.VehicleName,
+		TeamDrivers:  r.TeamInfo.DriverNames,
+		TeamVE:       -1,
+		TeamFuelMax:  r.FuelInfo.MaxFuel,
+	}
+	if f := r.FuelInfo; f.MaxVirtualEnergy > 0 {
+		w.TeamVE = f.CurrentVirtualEnergy / f.MaxVirtualEnergy
 	}
 	if len(r.Wearables.Suspension) < 4 {
 		return w, false

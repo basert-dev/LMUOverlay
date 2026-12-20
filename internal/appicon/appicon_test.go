@@ -1,4 +1,4 @@
-package main
+package appicon
 
 import (
 	"bytes"
@@ -9,9 +9,9 @@ import (
 	"testing"
 )
 
-func TestIconPNG(t *testing.T) {
+func TestPNG(t *testing.T) {
 	for _, size := range []int{16, 20, 24, 32, 64, 256} {
-		b := iconPNG(size)
+		b := PNG(size)
 		img, err := png.Decode(bytes.NewReader(b))
 		if err != nil {
 			t.Fatalf("%d px: %v", size, err)

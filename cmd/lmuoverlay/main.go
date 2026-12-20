@@ -11,6 +11,9 @@
 //	lmuoverlay -replay recordings\rec-....jsonl.gz -speed 10 -from 2500
 package main
 
+// The exe icon (Explorer, taskbar): regenerate after changing internal/appicon.
+//go:generate go run ../mkicon -o rsrc_windows_amd64.syso
+
 import (
 	"context"
 	"errors"
@@ -31,6 +34,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
+	"lmuoverlay/internal/appicon"
 	"lmuoverlay/internal/config"
 	"lmuoverlay/internal/demo"
 	"lmuoverlay/internal/engine"
@@ -290,7 +294,7 @@ func runWindows(ctx context.Context, cancel context.CancelFunc, cfgPath string, 
 	menu.AddSeparator()
 	menu.Add("Quit").OnClick(func(*application.Context) { app.Quit() })
 	tray := app.SystemTray.New()
-	icon := iconPNG(trayIconSize())
+	icon := appicon.PNG(trayIconSize())
 	tray.SetIcon(icon)
 	tray.SetDarkModeIcon(icon) // red works on light and dark taskbars
 	tray.SetTooltip("LMU Overlay")

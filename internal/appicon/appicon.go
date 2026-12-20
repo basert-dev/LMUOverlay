@@ -1,4 +1,8 @@
-package main
+// Package appicon draws the app icon: a white gauge (dial and needle) on a
+// red rounded square. It is drawn in code at any size, so the tray icon is
+// sharp at any display scaling and the exe icon (cmd/mkicon) has every size
+// Explorer asks for.
+package appicon
 
 import (
 	"bytes"
@@ -8,9 +12,7 @@ import (
 	"math"
 )
 
-// The app icon: a white gauge (dial and needle) on a red rounded square.
-// It is drawn in code, at the exact size Windows asks for, so it stays sharp
-// at any display scaling. Shapes are in a 64×64 design space.
+// Shapes are in a 64×64 design space.
 
 var (
 	iconRed   = color.NRGBA{0xD7, 0x19, 0x2D, 0xFF}
@@ -27,8 +29,15 @@ const (
 // dialCY puts the centre so the ends are at x 14 and 50 on y 42.
 var dialCY = dialEndY - math.Sqrt(dialR*dialR-18*18)
 
-// iconPNG draws the icon at size×size pixels as a PNG.
-func iconPNG(size int) []byte {
+// PNG draws the icon at size×size pixels as a PNG.
+func PNG(size int) []byte {
+	var buf bytes.Buffer
+	png.Encode(&buf, Draw(size))
+	return buf.Bytes()
+}
+
+// Draw draws the icon at size×size pixels.
+func Draw(size int) *image.NRGBA {
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 	const ss = 4 // 4×4 samples per pixel for smooth edges
 	scale := 64 / float64(size)
@@ -60,9 +69,7 @@ func iconPNG(size int) []byte {
 			})
 		}
 	}
-	var buf bytes.Buffer
-	png.Encode(&buf, img)
-	return buf.Bytes()
+	return img
 }
 
 // gauge is the signed distance to the white shapes: negative inside.

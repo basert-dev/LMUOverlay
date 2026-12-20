@@ -20,7 +20,7 @@ go build -o bin/lmureplay.exe ./cmd/lmureplay
 .\bin\lmuoverlay.exe -record    # start with recording on (tray: Record race)
 ```
 
-The overlay is built as a Windows app, so no console window opens. Started from a terminal it still prints its log there; it also writes `lmuoverlay.log` next to `config.json`, new at every start.
+The exe icon comes from `cmd/lmuoverlay/rsrc_windows_amd64.syso`, which `go build` links in by itself; after changing the icon run `go generate ./cmd/lmuoverlay`. The overlay is built as a Windows app, so no console window opens. Started from a terminal it still prints its log there; it also writes `lmuoverlay.log` next to `config.json`, new at every start.
 
 The web server takes a free port each time it starts (`listen` is `127.0.0.1:0`), so copies never clash; the overlay windows are given the address. **Open in browser** and **Open debug data** in the tray menu open it, and it is logged at the start. For a fixed link set a port in `listen`, e.g. `127.0.0.1:8397` (a replay, or a taken port, still gets a free one).
 
@@ -132,12 +132,14 @@ Or watch it in the overlays, as it happened:
 cmd/lmuoverlay   app: shared memory → engine → HTTP/SSE → overlay windows (Wails v3)
 cmd/lmudump      prints live shared memory values, to check the struct layout
 cmd/lmureplay    replays a saved recording through the engine
+cmd/mkicon       writes the exe icon resource (go generate ./cmd/lmuoverlay)
 internal/lmu     shared memory structs, lock/event protocol, Snapshot
 internal/engine  lap tracking (pace, consumption), state for overlays
 internal/strategy finish-line model and fuel plan (pure, unit tested)
 internal/server  overlay files, /events (SSE), /api/*
 internal/record  rolling recording of game data, save / read / replay
 internal/demo    simulated race
+internal/appicon the gauge icon, drawn at any size (tray and exe)
 overlays/        HTML overlays
 ```
 

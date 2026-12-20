@@ -126,6 +126,15 @@ Or watch it in the overlays, as it happened:
 - The game isn't read and nothing is recorded meanwhile. The plan uses your current `config.json` settings, so a change there shows straight away. Gaps longer than 2 s in the recording (menus, loading) are cut short.
 - It runs on a free port of its own, so it can run next to the overlay you race with. **Open in browser** in the tray menu opens its pages.
 
+## Builds and releases
+
+GitHub Actions (`.github/workflows/ci.yml`) runs `go vet` and the tests on every push, on Windows. Pushing a version tag also builds the app and publishes a GitHub release with `LMUOverlay-<tag>.zip`: `lmuoverlay.exe` (no console window, gauge icon), `lmureplay.exe`, `lmudump.exe`, `overlays\` and this README. Unzip it anywhere and start `lmuoverlay.exe`; `config.json` is created next to it on the first start.
+
+```powershell
+git tag v0.1.0
+git push origin v0.1.0
+```
+
 ## Layout of the code
 
 ```
@@ -148,3 +157,7 @@ overlays/        HTML overlays
 - The Go structs in `internal/lmu/layout.go` mirror `SharedMemoryInterface.hpp` and `InternalsPlugin.hpp` in `<LMU>\Support\SharedMemoryInterface`. Those headers may not be redistributed, so don't commit them. After a game update, diff them against `layout.go` and run `go test ./internal/lmu` (size/offset checks).
 - Reading follows the SDK protocol: wait on `LMU_Data_HoldEvent` then `LMU_Data_DataEvent`, take the `LMU_SharedMemoryLock*` lock, copy, unlock.
 - `mVirtualEnergy` is a 0..1 fraction (checked live). `mWear` is tread left (1.0 = new). REST `wearables` damage is 0 = none .. 1 = destroyed.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The Studio 397 SDK headers the shared memory layout is based on are not part of this repository and not covered by it.

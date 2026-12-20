@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"testing"
+	"time"
 
 	"lmuoverlay/internal/lmu"
 	"lmuoverlay/internal/strategy"
@@ -361,5 +362,31 @@ func TestTracker_FrozenVE(t *testing.T) {
 		if (l.Lap == 6 || l.Lap == 7) != (l.Skipped == "no VE data") {
 			t.Errorf("lap %d skipped %q: %v", l.Lap, l.Skipped, got)
 		}
+	}
+}
+
+// In the menus, or after leaving the server, the game keeps the last
+// scoring data with the clock standing still: stop watching the team car.
+func TestEngine_WatchingStopsWhenClockStands(t *testing.T) {
+	e := New(DefaultSettings())
+	e.SetWearables(lmu.Wearables{TeamCar: "GT3 #397", TeamVE: 0.40, TeamFuelMax: 120})
+	snap := &lmu.Snapshot{
+		Track: "Test", Session: 10, CurrentET: 600, EndET: 3600, MaxLaps: math.MaxInt32,
+		LapLength: 5000, GamePhase: 5, PlayerIdx: -1, LeaderIdx: 0,
+		Vehicles: []lmu.Vehicle{{ID: 2, Place: 9, TotalLaps: 5, LapDist: 2500, Name: "GT3 #397", FuelFraction: 0.25}},
+	}
+	e.Process(snap)
+	if st := e.State(); !st.Watching || !st.Show {
+		t.Fatalf("clock running: watching %v show %v", st.Watching, st.Show)
+	}
+	e.clockMoved = time.Now().Add(-5 * time.Second) // the clock stood still since
+	e.Process(snap)
+	if st := e.State(); st.Watching || st.Show || st.Energy != nil {
+		t.Errorf("clock standing: watching %v show %v energy %v", st.Watching, st.Show, st.Energy != nil)
+	}
+	snap.CurrentET = 601 // and on again
+	e.Process(snap)
+	if st := e.State(); !st.Watching || !st.Show {
+		t.Errorf("clock running again: watching %v show %v", st.Watching, st.Show)
 	}
 }

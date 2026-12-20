@@ -36,12 +36,12 @@ type State struct {
 	Timed     bool    `json:"timed"`
 	TimeLeft  float64 `json:"timeLeft"`
 	GamePhase uint8   `json:"gamePhase"`
-	Driving   bool    `json:"driving"`
-	// Watching is true while a teammate drives your car: the plan follows
-	// it, from coarser data; no damage.
-	Watching bool  `json:"watching,omitempty"` // on track: driving or watching cars (not garage, monitor or menus)
-	Show     bool  `json:"show"`               // overlays should be visible: driving and the game is the window in front
-	Location uint8 `json:"optionsLocation"`    // 0 main UI, 1 loading, 2 monitor, 3 on track
+	Driving   bool    `json:"driving"` // on track: driving or watching cars (not garage, monitor or menus)
+	// Watching is true while a teammate drives your car and the session
+	// clock runs: the plan follows it, from coarser data; no damage.
+	Watching bool  `json:"watching,omitempty"`
+	Show     bool  `json:"show"`            // overlays should be visible: driving and the game is the window in front
+	Location uint8 `json:"optionsLocation"` // 0 main UI, 1 loading, 2 monitor, 3 on track
 
 	Me     *CarInfo `json:"me,omitempty"`
 	Leader *CarInfo `json:"leader,omitempty"`
@@ -136,6 +136,7 @@ type Engine struct {
 	planBlocked    bool                          // no race length yet (before green): no plan
 	meIdx          int                           // index of the car followed (yours, or the team car while watching), -1 none
 	watching       bool                          // following the team car someone else drives
+	clockMoved     time.Time                     // when the session clock last moved (watching needs it running)
 	inFront        func(gameWindow uintptr) bool // nil: always in front
 	state          State
 }
@@ -223,6 +224,10 @@ func startEstimate(t *lapTracker, frac, cur, start, game float64) estimate {
 	return estimate{}
 }
 
+// clockStill is how long the session clock may stand still before watching a
+// teammate stops (it moves with every scoring update, several times a second).
+const clockStill = 3 * time.Second
+
 // watchSigma caps the spread of the use per lap (as a share of the average)
 // while watching a teammate: the same 5 % the plan assumes for estimates.
 const watchSigma = 0.05
@@ -273,6 +278,9 @@ func (e *Engine) Process(s *lmu.Snapshot) {
 		e.trackers = map[int32]*lapTracker{}
 		e.hasVE = false
 	}
+	if s.CurrentET != e.lastET {
+		e.clockMoved = time.Now()
+	}
 	e.lastET = s.CurrentET
 	// Before the green flag of a race (grid, formation lap) the game's race
 	// clock is meaningless: a countdown, or an invalid end time. Plan only
@@ -299,7 +307,9 @@ func (e *Engine) Process(s *lmu.Snapshot) {
 	if time.Since(e.wearAt) < 5*time.Second {
 		wear = &e.wear
 	}
-	if playerIdx < 0 || player == nil {
+	// Only while the session clock runs: in the menus, or after leaving the
+	// server, the game keeps the last scoring data, frozen.
+	if (playerIdx < 0 || player == nil) && time.Since(e.clockMoved) < clockStill {
 		if i, p := teamCar(s, wear); p != nil {
 			player, playerIdx, st.Watching = p, i, true
 		}

@@ -2,6 +2,12 @@
 
 Overlays for Le Mans Ultimate, written in Go. Reads the game's official shared memory (`LMU_Data`), computes strategy values and shows HTML overlays in transparent, click-through, always-on-top windows.
 
+<p>
+<img src="docs/fuel.png" alt="Fuel / virtual energy overlay: box lap, energy to add, use per lap, saving targets, fuel ratio and pit stop time" width="340">
+&nbsp;
+<img src="docs/damage.png" alt="Damage overlay: aero, body, suspension and tyre condition, with suspension damage per corner" width="220">
+</p>
+
 ## Requirements
 
 - In LMU: **Settings → Gameplay → Enable Plugins = ON**, then restart the game. This also turns on the built-in shared memory; no plugin DLL is needed.
@@ -97,6 +103,10 @@ Estimates are planned with a 5 % spread on the use per lap.
 | `pitLoss` | seconds lost driving through the pit lane, on top of the refuel time (both can remove a lap from your race) |
 | `refuelRate` | liters per second for refuel service time, only used until the game reports its own rate (0 = ignore). The game's rates come from its REST API; VE cars fall back to 0.4 s per 1 % |
 | `leaderPitLoss` | seconds the leader still loses in the pits before the flag, if known |
+
+## Screenshots
+
+`docs/fuel.png` is a moment from a recorded race (`-replay … -from 1500`), `docs/damage.png` from the demo race (`-demo`), both rendered at the overlay's own width at 2× scale.
 
 ## Debugging the numbers
 

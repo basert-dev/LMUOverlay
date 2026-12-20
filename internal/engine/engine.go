@@ -4,6 +4,7 @@ package engine
 
 import (
 	"math"
+	"strings"
 	"sync"
 	"time"
 
@@ -405,18 +406,54 @@ func teamCar(s *lmu.Snapshot, w *lmu.Wearables) (int, *lmu.PlayerTelemetry) {
 	if w == nil || w.TeamCar == "" {
 		return -1, nil
 	}
-	for i := range s.Vehicles {
-		v := &s.Vehicles[i]
-		if v.Name != w.TeamCar {
-			continue
-		}
-		p := &lmu.PlayerTelemetry{FuelCapacity: w.TeamFuelMax, Fuel: v.FuelFraction * w.TeamFuelMax}
-		if w.TeamVE >= 0 {
-			p.VirtualEnergy = w.TeamVE
-		}
-		return i, p
+	i := findTeamCar(s.Vehicles, w.TeamCar, w.TeamDrivers)
+	if i < 0 {
+		return -1, nil
 	}
-	return -1, nil
+	v := &s.Vehicles[i]
+	p := &lmu.PlayerTelemetry{FuelCapacity: w.TeamFuelMax, Fuel: v.FuelFraction * w.TeamFuelMax}
+	if w.TeamVE >= 0 {
+		p.VirtualEnergy = w.TeamVE
+	}
+	return i, p
+}
+
+// findTeamCar finds your team's car among all cars. The car name alone is
+// not enough: every car with a custom livery is called "<model> Custom Team
+// <year> #397", so several cars can share it. The car is the one driven by
+// one of the team's drivers, preferably also with the team's car name. With
+// no team drivers known, only a name that just one car has counts. -1 when
+// it is not clear which car it is: better no overlay than another team's.
+func findTeamCar(vs []lmu.Vehicle, name string, drivers []string) int {
+	team := func(v *lmu.Vehicle) bool {
+		for _, d := range drivers {
+			if strings.EqualFold(strings.TrimSpace(d), strings.TrimSpace(v.Driver)) {
+				return true
+			}
+		}
+		return false
+	}
+	byDriver, byName, named := -1, -1, 0
+	for i := range vs {
+		v := &vs[i]
+		if v.Name == name {
+			named++
+			byName = i
+			if team(v) {
+				return i
+			}
+		}
+		if byDriver < 0 && team(v) {
+			byDriver = i
+		}
+	}
+	switch {
+	case byDriver >= 0:
+		return byDriver
+	case len(drivers) == 0 && named == 1:
+		return byName
+	}
+	return -1
 }
 
 func (e *Engine) carInfo(v *lmu.Vehicle, lapLen float64) *CarInfo {

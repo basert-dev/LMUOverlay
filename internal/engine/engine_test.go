@@ -390,3 +390,34 @@ func TestEngine_WatchingStopsWhenClockStands(t *testing.T) {
 		t.Errorf("clock running again: watching %v show %v", st.Watching, st.Show)
 	}
 }
+
+// Every custom livery is called "<model> Custom Team <year> #397": the team
+// car is the one a team driver drives, not the first with the name.
+func TestFindTeamCar(t *testing.T) {
+	vs := []lmu.Vehicle{
+		{Name: "Z06GT3R Custom Team 2026 #397", Driver: "Driver A"},
+		{Name: "296GT3 Custom Team 2024 #397", Driver: "Driver B"},
+		{Name: "296GT3 Custom Team 2024 #397", Driver: "Driver C"},
+		{Name: "296GT3 Custom Team 2024 #397", Driver: "Teammate Two"},
+	}
+	team := []string{"Teammate One", "Teammate Two"}
+	cases := []struct {
+		name    string
+		car     string
+		drivers []string
+		vs      []lmu.Vehicle
+		want    int
+	}{
+		{"shared name: the team driver's car", "296GT3 Custom Team 2024 #397", team, vs, 3},
+		{"driver matches, name differs", "something else", team, vs, 3},
+		{"case and spaces in the driver name", "296GT3 Custom Team 2024 #397", []string{" teammate two "}, vs, 3},
+		{"no team driver on track, shared name", "296GT3 Custom Team 2024 #397", team, vs[:3], -1},
+		{"no drivers known, shared name", "296GT3 Custom Team 2024 #397", nil, vs, -1},
+		{"no drivers known, unique name", "Z06GT3R Custom Team 2026 #397", nil, vs, 0},
+	}
+	for _, c := range cases {
+		if got := findTeamCar(c.vs, c.car, c.drivers); got != c.want {
+			t.Errorf("%s: got %d, want %d", c.name, got, c.want)
+		}
+	}
+}

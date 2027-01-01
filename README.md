@@ -74,6 +74,7 @@ Integrity values, 100 = undamaged:
 
 Off by default: switch it on with **tray menu → Overlays → Lift and coast**. It shows the game's own lift-and-coast progress (`mLiftAndCoastProgress` in shared memory) as a row of purple LEDs, for wheels that can't show it themselves. The row fills in 1 to 1.5 s and then drops to 0 at once; the overlay keeps the full row lit 0.35 s longer so you can see it (`HOLD_MS` in `lift.html`). In a test drive the drop came 2 to 2.5 s before the (late) braking point, and it came even with the throttle still fully open.
 
+- The number of LEDs follows the width: 12 at the default width, fewer when you make the overlay narrower in **Edit layout**, down to 3. The last LED always comes on at the same moment, just before the value drops.
 - Set the save target (+1 / +2 / +3) in the game's fuel page as usual. The game doesn't report that setting to other programs, so the overlay can't show which one is set.
 - While a teammate drives it is empty, and so it is when replaying recordings made before this overlay existed. Newer recordings keep about one value per second, so the LEDs jump in a replay.
 

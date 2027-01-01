@@ -18,20 +18,25 @@
 // LEDs. In the game it climbs steadily for 1 to 1.5 s, then drops straight to
 // 0 (all dark), also when you stay on the throttle. The game doesn't
 // report the save target itself (+1/+2/+3), so it isn't shown.
-const LEDS = 12;
+// As many LEDs as fit the window's width, one per LED_WIDTH px (gap included).
+const MIN_LEDS = 3, MAX_LEDS = 12, LED_WIDTH = 26;
+// All LEDs are on from this progress, however many there are: with a few
+// LEDs the full row must not come earlier than with many.
+const FULL = 0.9;
 // The one addition: the game leaves the row full for an instant only, so when
 // it drops from (nearly) full to 0, all LEDs stay on for HOLD_MS more. A drop
 // from lower down goes dark at once.
-const HOLD_MS = 350, NEARLY_FULL = 0.9;
-let last = 0, holdUntil = 0;
+const HOLD_MS = 350;
+let last = 0, holdUntil = 0, shown = null;
 
 overlay((s) => {
   if (s.liftCoast == null) { // e.g. a teammate drives
     last = holdUntil = 0;
+    shown = null;
     return html``;
   }
   if (s.liftCoast > 0) holdUntil = 0;
-  else if (last >= NEARLY_FULL) {
+  else if (last >= FULL) {
     holdUntil = performance.now() + HOLD_MS;
     // Updates only come when something changes, so go dark by timer.
     setTimeout(() => { if (holdUntil && performance.now() >= holdUntil) mount(Bar(0)); }, HOLD_MS + 5);
@@ -40,17 +45,23 @@ overlay((s) => {
   return Bar(performance.now() < holdUntil ? 1 : s.liftCoast);
 });
 
-function Bar(progress) {
-  return html`
-    <div class="panel">
-      <div class="leds">${Array.from({ length: LEDS }, (_, i) => Led(i, progress))}</div>
-    </div>`;
+// Resized: draw the row again with the LEDs that fit now.
+addEventListener("resize", () => { if (shown != null) mount(Bar(shown)); });
+
+function ledCount() {
+  const room = innerWidth - 30 + 4; // the panel's margin, border and padding; the last LED has no gap
+  return Math.min(Math.max(Math.round(room / LED_WIDTH), MIN_LEDS), MAX_LEDS);
 }
 
-// Any progress lights the first LED, the last one comes on just before the
-// end.
-function Led(i, progress) {
-  return html`<div class="led ${i < Math.ceil(progress * LEDS) && "lit"}"></div>`;
+function Bar(progress) {
+  shown = progress;
+  const n = ledCount();
+  // The first LED comes on at once, the last one at FULL, the rest evenly between.
+  const lit = progress > 0 ? Math.min(1 + Math.floor(progress / FULL * (n - 1)), n) : 0;
+  return html`
+    <div class="panel">
+      <div class="leds">${Array.from({ length: n }, (_, i) => html`<div class="led ${i < lit && "lit"}"></div>`)}</div>
+    </div>`;
 }
 </script>
 </body>

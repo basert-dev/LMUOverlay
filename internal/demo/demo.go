@@ -56,6 +56,7 @@ func Run(ctx context.Context, onFrame func(*lmu.Snapshot)) {
 			dents[rand.IntN(8)] = uint8(1 + rand.IntN(2))
 		}
 
+		lift := liftCoast(me.dist / lapLen)
 		onFrame(&lmu.Snapshot{
 			At: time.Now(), Track: "Demo Circuit", Session: 10,
 			CurrentET: et, EndET: 3600, MaxLaps: math.MaxInt32, LapLength: lapLen,
@@ -66,11 +67,21 @@ func Run(ctx context.Context, onFrame func(*lmu.Snapshot)) {
 			},
 			Player: &lmu.PlayerTelemetry{
 				Fuel: fuel, FuelCapacity: 90, VirtualEnergy: ve, LapNumber: int32(me.laps) + 1,
-				ElapsedTime: et, DentSeverity: dents,
+				ElapsedTime: et, DentSeverity: dents, LiftCoast: &lift,
 				Wheels: [4]lmu.Wheel{{Wear: 0.1}, {Wear: 0.12}, {Wear: 0.08}, {Wear: 0.09}},
 			},
 		})
 	}
+}
+
+// liftCoast ramps up before each of four braking points per lap and then
+// drops straight to 0, like the game.
+func liftCoast(lapFrac float64) float64 {
+	_, p := math.Modf(lapFrac * 4)
+	if p < 0.5 || p > 0.85 {
+		return 0
+	}
+	return (p - 0.5) / 0.35
 }
 
 // RunWear feeds made-up REST damage data: now and then a knock adds some aero

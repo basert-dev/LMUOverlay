@@ -34,6 +34,8 @@ The web server takes a free port each time it starts (`listen` is `127.0.0.1:0`)
 
 Run it from the project folder, or set `overlayDir` in `config.json`. That file is created with defaults on first start.
 
+**Tray menu → Overlays** switches each overlay on or off; the choice is saved to `config.json`. Fuel and damage are on by default, lift and coast is off.
+
 **Tray menu → Edit layout** turns the overlays blue: drag one to move it, drag the triangle in its bottom-right corner to change its width. Unticking Edit layout saves the positions to `config.json`.
 
 Each window's height follows its content, so overlays fit at any resolution and Windows display scaling. The layout stays put: outside Edit layout the app puts every window back at its saved position within 2 seconds when something moves it, for example Windows rearranging windows after a screen is connected. A window whose saved spot is on a screen that isn't there right now sits on the primary screen until that screen is back.
@@ -43,7 +45,7 @@ Each window's height follows its content, so overlays fit at any resolution and 
 Overlays are plain HTML files in `overlays/`. **Editing or adding one needs no rebuild**: the app watches the folder and open overlays reload themselves. To add an overlay:
 
 1. Create `overlays/myoverlay.html`, include `lib/overlay.css` and `lib/overlay.js`, and call ``overlay(state => html`…`)``. The callback returns the whole overlay as a template on every update, built from plain functions that take data and return ``html`…` `` (see `fuel.html`). Values are escaped; ``${cond && html`…`}`` and `${list.map(…)}` work.
-2. Add a window entry for it to `config.json`, then restart. Or open it in a browser right away.
+2. Add a window entry for it to `config.json`, then restart; it is then also in the tray menu under **Overlays**. Or open it in a browser right away.
 
 `overlays/index.html` shows the raw state JSON that overlays receive.
 
@@ -67,6 +69,13 @@ Integrity values, 100 = undamaged:
 - The car shows each corner's suspension state (green / orange / red) and the overall damage: the lowest of Aero, Body and Susp, or 0 with a flat or lost wheel.
 - Next to each wheel: that corner's **suspension damage** in % (rounded up, so any damage shows), only while it is damaged.
 - Repair times: the fuel overlay's **Pit stop** row shows the game's stop time for the pit menu as set, so cycle DAMAGE (Do Not Repair / Repair Body / Repair All) in the game to compare. In testing, Repair Body was a flat 30 s, and Repair All grew a lot with heavy suspension damage. A dent alone can't be repaired; the game then offers no repair.
+
+## Lift and coast overlay
+
+Off by default: switch it on with **tray menu → Overlays → Lift and coast**. It shows the game's own lift-and-coast progress (`mLiftAndCoastProgress` in shared memory) as a row of purple LEDs, for wheels that can't show it themselves. The row fills in 1 to 1.5 s and then drops to 0 at once; the overlay keeps the full row lit 0.35 s longer so you can see it (`HOLD_MS` in `lift.html`). In a test drive the drop came 2 to 2.5 s before the (late) braking point, and it came even with the throttle still fully open.
+
+- Set the save target (+1 / +2 / +3) in the game's fuel page as usual. The game doesn't report that setting to other programs, so the overlay can't show which one is set.
+- While a teammate drives it is empty, and so it is when replaying recordings made before this overlay existed. Newer recordings keep about one value per second, so the LEDs jump in a replay.
 
 ## Fuel / virtual energy overlay
 

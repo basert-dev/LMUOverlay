@@ -58,5 +58,8 @@ func print(s *lmu.Snapshot) {
 	if p := s.Player; p != nil {
 		fmt.Printf("  telem:  fuel=%.2f/%.1fL virtualEnergy=%.4f battery=%.2f class=%d model=%q dents=%v\n",
 			p.Fuel, p.FuelCapacity, p.VirtualEnergy, p.Battery, p.VehicleClass, p.VehicleModel, p.DentSeverity)
+		if p.LiftCoast != nil {
+			fmt.Printf("  lift and coast: %.2f\n", *p.LiftCoast)
+		}
 	}
 }

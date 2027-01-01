@@ -64,6 +64,10 @@ type PlayerTelemetry struct {
 	ElapsedTime   float64 `json:"elapsedTime"`
 	VehicleClass  uint8   `json:"vehicleClass"`
 	VehicleModel  string  `json:"vehicleModel"`
+	// LiftCoast is the game's lift-and-coast progress, 0..1: it climbs for
+	// 1 to 1.5 s, then drops to 0. Nil when there
+	// is none: a teammate's car, or a recording made before it was read.
+	LiftCoast *float64 `json:"liftCoast,omitempty"`
 
 	DentSeverity  [8]uint8 `json:"dentSeverity"`
 	Detached      bool     `json:"detached"`
@@ -153,6 +157,12 @@ func NewSnapshot(o *ObjectOut, at time.Time) *Snapshot {
 	return s
 }
 
+// liftCoastFull is the highest mLiftAndCoastProgress seen in the game (the
+// SDK header doesn't give a range).
+const liftCoastFull = 254
+
+func liftCoast(raw uint8) float64 { return min(float64(raw)/liftCoastFull, 1) }
+
 func newPlayerTelemetry(ti *TelemInfoV01) *PlayerTelemetry {
 	p := &PlayerTelemetry{
 		Fuel:          ti.Fuel.V(),
@@ -173,5 +183,7 @@ func newPlayerTelemetry(ti *TelemInfoV01) *PlayerTelemetry {
 		w := &ti.Wheel[i]
 		p.Wheels[i] = Wheel{Flat: w.Flat, Detached: w.Detached, Wear: w.Wear.V()}
 	}
+	lc := liftCoast(ti.LiftAndCoastProgress)
+	p.LiftCoast = &lc
 	return p
 }

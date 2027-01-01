@@ -50,6 +50,10 @@ type State struct {
 	Fuel   *ResourceInfo `json:"fuel,omitempty"`   // liters
 	Energy *ResourceInfo `json:"energy,omitempty"` // virtual energy, fraction 0..1 (Hypercar, LMGT3)
 	Damage *DamageInfo   `json:"damage,omitempty"`
+
+	// LiftCoast is the game's own lift-and-coast progress, 0..1. Left out
+	// when the game gives none (a teammate drives).
+	LiftCoast *float64 `json:"liftCoast,omitempty"`
 }
 
 // CarInfo is a short summary of one car.
@@ -347,6 +351,7 @@ func (e *Engine) Process(s *lmu.Snapshot) {
 	}
 
 	if p := player; p != nil {
+		st.LiftCoast = p.LiftCoast
 		if !st.Watching { // no damage data for a car someone else drives
 			st.Damage = &DamageInfo{
 				Dents:         p.DentSeverity,

@@ -23,7 +23,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -183,7 +182,8 @@ func run(cfgPath string, o runOpts) error {
 
 // runWindows opens one transparent, click-through window per enabled overlay
 // and a tray icon with "Edit layout" (overlays become draggable, with a resize
-// handle; positions are saved when it is turned off) and "Quit".
+// handle; positions are saved when it is turned off), "Overlays" (switch each
+// one on or off) and "Quit".
 func runWindows(ctx context.Context, cancel context.CancelFunc, cfgPath string, cfg *config.Config, base string, srv *server.Server,
 	rec *record.Recorder, recDir string, player *record.Player) error {
 	app := application.New(application.Options{
@@ -191,47 +191,16 @@ func runWindows(ctx context.Context, cancel context.CancelFunc, cfgPath string, 
 		Description: "Le Mans Ultimate overlays",
 	})
 
-	type win struct {
-		cfg *config.Window
-		w   *application.WebviewWindow
-	}
-	var wins []win
-	byName := windowControl{}
-	for i := range cfg.Windows {
-		wc := &cfg.Windows[i]
-		if !wc.Enabled {
-			continue
-		}
-		w := app.Window.NewWithOptions(application.WebviewWindowOptions{
-			Name:             wc.Name,
-			Title:            "LMU Overlay - " + wc.Name,
-			URL:              base + "/overlays/" + wc.Page + "?win=" + url.QueryEscape(wc.Name),
-			InitialPosition:  application.WindowXY,
-			X:                wc.X,
-			Y:                wc.Y,
-			Width:            wc.Width,
-			Height:           wc.Height,
-			Frameless:        true,
-			AlwaysOnTop:      true,
-			BackgroundType:   application.BackgroundTypeTransparent,
-			BackgroundColour: application.NewRGBA(0, 0, 0, 0),
-			Windows: application.WindowsWindow{
-				HiddenOnTaskbar:                   true,
-				DisableFramelessWindowDecorations: true, // no caption buttons or shadow
-			},
-		})
-		wins = append(wins, win{wc, w})
-		byName[wc.Name] = w
-	}
-	srv.SetWindowControl(byName)
 	var editing atomic.Bool
-	// layoutMu orders the layout guard against edit mode saving positions.
+	wins := newOverlayWindows(app, base, cfg.Windows, editing.Load)
+	srv.SetWindowControl(wins)
+	// layoutMu orders the layout guard, edit mode and switching overlays on
+	// and off; it also guards cfg.Windows and saving the config.
 	var layoutMu sync.Mutex
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
-		for _, x := range wins {
-			placeWindow(app, x.w, x.cfg.X, x.cfg.Y)
-			go initClickThrough(x.w, editing.Load)
-		}
+		layoutMu.Lock()
+		wins.ready()
+		layoutMu.Unlock()
 		// Windows moves windows around when a screen is connected or removed,
 		// on resume, and so on. Outside edit mode, put them back every 2 s.
 		go func() {
@@ -245,34 +214,29 @@ func runWindows(ctx context.Context, cancel context.CancelFunc, cfgPath string, 
 				}
 				layoutMu.Lock()
 				if !editing.Load() {
-					for _, x := range wins {
-						placeWindow(app, x.w, x.cfg.X, x.cfg.Y)
-					}
+					wins.place()
 				}
 				layoutMu.Unlock()
 			}
 		}()
 	})
 
+	save := func(what string) { // with layoutMu held
+		cfg.Strategy = mergePlanned(cfg.Strategy)
+		if err := config.Save(cfgPath, *cfg); err != nil {
+			slog.Error("saving "+what, "err", err)
+		} else {
+			slog.Info(what+" saved", "file", cfgPath)
+		}
+	}
 	setEdit := func(on bool) {
 		layoutMu.Lock()
-		for _, x := range wins {
-			setClickThrough(x.w, !on)
-			if !on {
-				x.cfg.X, x.cfg.Y = x.w.Position()
-				x.cfg.Width, x.cfg.Height = x.w.Size()
-			}
-		}
+		defer layoutMu.Unlock()
+		wins.setEditable(on)
 		editing.Store(on)
-		layoutMu.Unlock()
 		srv.SetEditing(on)
 		if !on {
-			cfg.Strategy = mergePlanned(cfg.Strategy)
-			if err := config.Save(cfgPath, *cfg); err != nil {
-				slog.Error("saving layout", "err", err)
-			} else {
-				slog.Info("layout saved", "file", cfgPath)
-			}
+			save("layout")
 		}
 	}
 
@@ -280,6 +244,20 @@ func runWindows(ctx context.Context, cancel context.CancelFunc, cfgPath string, 
 	menu.AddCheckbox("Edit layout", false).OnClick(func(c *application.Context) {
 		setEdit(c.ClickedMenuItem().Checked())
 	})
+	setShown := func(wc *config.Window, on bool) {
+		layoutMu.Lock()
+		defer layoutMu.Unlock()
+		wc.Enabled = on
+		wins.setShown(wc, on)
+		save("overlay choice")
+	}
+	overlays := menu.AddSubmenu("Overlays")
+	for i := range cfg.Windows {
+		wc := &cfg.Windows[i]
+		overlays.AddCheckbox(overlayLabel(wc.Name), wc.Enabled).OnClick(func(c *application.Context) {
+			setShown(wc, c.ClickedMenuItem().Checked())
+		})
+	}
 	menu.Add("Open in browser").OnClick(func(*application.Context) {
 		app.Browser.OpenURL(base + "/overlays/")
 	})
@@ -407,31 +385,4 @@ func appRoot() string {
 		return candidates[0]
 	}
 	return "."
-}
-
-// windowControl lets overlay pages move and resize their own windows in
-// layout edit mode, and fit their height to the content at any time (see
-// server.WindowControl).
-type windowControl map[string]*application.WebviewWindow
-
-func (wc windowControl) Move(name string, dx, dy int) {
-	if w := wc[name]; w != nil {
-		x, y := w.Position()
-		w.SetPosition(x+dx, y+dy)
-	}
-}
-
-func (wc windowControl) FitHeight(name string, h int) {
-	if w := wc[name]; w != nil {
-		if width, height := w.Size(); height != h {
-			w.SetSize(width, h)
-		}
-	}
-}
-
-func (wc windowControl) Resize(name string, dw, dh int) {
-	if w := wc[name]; w != nil {
-		width, height := w.Size()
-		w.SetSize(max(width+dw, 80), max(height+dh, 40))
-	}
 }

@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Lift & coast</title>
+<link rel="stylesheet" href="lib/overlay.css">
+<style>
+  .leds { display: flex; gap: 4px; }
+  .led { flex: 1; height: 16px; border-radius: 4px; background: #2b3038; }
+  .led.lit { background: #b45cff; box-shadow: 0 0 6px rgba(180, 92, 255, 0.6); }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="lib/overlay.js"></script>
+<script>
+// The game's own lift-and-coast progress (mLiftAndCoastProgress) as a row of
+// LEDs. In the game it climbs steadily for 1 to 1.5 s, then drops straight to
+// 0 (all dark), also when you stay on the throttle. The game doesn't
+// report the save target itself (+1/+2/+3), so it isn't shown.
+const LEDS = 12;
+// The one addition: the game leaves the row full for an instant only, so when
+// it drops from (nearly) full to 0, all LEDs stay on for HOLD_MS more. A drop
+// from lower down goes dark at once.
+const HOLD_MS = 350, NEARLY_FULL = 0.9;
+let last = 0, holdUntil = 0;
+
+overlay((s) => {
+  if (s.liftCoast == null) { // e.g. a teammate drives
+    last = holdUntil = 0;
+    return html``;
+  }
+  if (s.liftCoast > 0) holdUntil = 0;
+  else if (last >= NEARLY_FULL) {
+    holdUntil = performance.now() + HOLD_MS;
+    // Updates only come when something changes, so go dark by timer.
+    setTimeout(() => { if (holdUntil && performance.now() >= holdUntil) mount(Bar(0)); }, HOLD_MS + 5);
+  }
+  last = s.liftCoast;
+  return Bar(performance.now() < holdUntil ? 1 : s.liftCoast);
+});
+
+function Bar(progress) {
+  return html`
+    <div class="panel">
+      <div class="leds">${Array.from({ length: LEDS }, (_, i) => Led(i, progress))}</div>
+    </div>`;
+}
+
+// Any progress lights the first LED, the last one comes on just before the
+// end.
+function Led(i, progress) {
+  return html`<div class="led ${i < Math.ceil(progress * LEDS) && "lit"}"></div>`;
+}
+</script>
+</body>
+</html>

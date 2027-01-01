@@ -28,6 +28,8 @@ go build -o bin/lmureplay.exe ./cmd/lmureplay
 
 The exe icon comes from `cmd/lmuoverlay/rsrc_windows_amd64.syso`, which `go build` links in by itself; after changing the icon run `go generate ./cmd/lmuoverlay`. The overlay is built as a Windows app, so no console window opens. Started from a terminal it still prints its log there; it also writes `lmuoverlay.log` next to `config.json`, new at every start.
 
+To quit it from a script, as with "Quit" in the tray menu, set its named event (PowerShell): `[Threading.EventWaitHandle]::OpenExisting('LMUOverlayQuit').Set()`.
+
 The web server takes a free port each time it starts (`listen` is `127.0.0.1:0`), so copies never clash; the overlay windows are given the address. **Open in browser** and **Open debug data** in the tray menu open it, and it is logged at the start. For a fixed link set a port in `listen`, e.g. `127.0.0.1:8397` (a replay, or a taken port, still gets a free one).
 
 Run it from the project folder, or set `overlayDir` in `config.json`. That file is created with defaults on first start.

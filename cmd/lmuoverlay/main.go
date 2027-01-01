@@ -88,6 +88,7 @@ func run(cfgPath string, o runOpts) error {
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
+	watchQuitEvent(ctx, quitEventName, cancel)
 
 	eng := engine.New(cfg.Strategy)
 

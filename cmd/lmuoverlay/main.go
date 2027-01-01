@@ -381,7 +381,9 @@ func setupLog() *os.File {
 	if err != nil {
 		return nil
 	}
-	slog.SetDefault(slog.New(slog.NewTextHandler(io.MultiWriter(os.Stderr, f), nil)))
+	// The file first: MultiWriter stops at the first writer that fails, and
+	// stderr does when there is no console.
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.MultiWriter(f, os.Stderr), nil)))
 	return f
 }
 
